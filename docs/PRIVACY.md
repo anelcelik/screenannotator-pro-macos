@@ -2,9 +2,9 @@
 
 *Effective date: 13 December 2026*
 
-The same policy as the Windows app
-([products.celikovic.xyz/screenannotator.html](https://products.celikovic.xyz/screenannotator.html)),
-with what is different on a Mac spelled out.
+The published policy, for Windows and Mac together, is at
+[products.celikovic.xyz/screenannotator.html#privacy](https://products.celikovic.xyz/screenannotator.html#privacy).
+This copy is the Mac part of it.
 
 Screen Annotator Pro is a fully offline, privacy-first application. All
 annotations, screenshots and recordings are processed entirely on your device.

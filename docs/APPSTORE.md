@@ -99,12 +99,14 @@ from anything on screen — and record it all with every mark in the video.
 
 **Keywords** (100): `annotate,draw on screen,screen pen,presentation,blur,redact,screen recorder,ocr,whiteboard,markup`
 
-**Support URL**: https://annotator.pro
+**Support URL**: https://products.celikovic.xyz/screenannotator.html#support
 **Marketing URL**: https://annotator.pro
-**Privacy Policy URL**: https://github.com/anelcelik/screenannotator-pro-macos/blob/main/docs/PRIVACY.md
-— the Windows policy on https://products.celikovic.xyz/screenannotator.html,
-adapted for the Mac. Once that page has a Mac section, link it instead so both
-stores point to one page.
+**Privacy Policy URL**: https://products.celikovic.xyz/screenannotator.html#privacy
+(the same page the Microsoft Store links to; one policy for Windows and Mac.
+Short forms annotator.pro/privacy, /terms and /support redirect there.)
+
+**When the app goes live**: swap "Coming soon to the Mac App Store" for the
+store link on products.celikovic.xyz/screenannotator.html and annotator.pro.
 
 **Copyright**: 2026 Casultra
 
