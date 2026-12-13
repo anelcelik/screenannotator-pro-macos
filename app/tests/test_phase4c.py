@@ -4,6 +4,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import time
 import wave
 
@@ -126,6 +127,8 @@ def test_mixing_adds_a_sound_track(A, tmp_path, monkeypatch):
 
 
 @needs_ffmpeg
+@pytest.mark.skipif(sys.platform == "darwin",
+                    reason="on a Mac the helper records the sound into the file itself")
 def test_a_recording_gets_the_pcs_sound_mixed_in(A, overlay, tmp_path, monkeypatch):
     import video_recorder as vr
     monkeypatch.setattr(vr, "find_ffmpeg", lambda: FFMPEG)

@@ -31,3 +31,4 @@ macos/AppIcon.icns
 .vscode/
 .idea/
 self-test.log
+smoke/

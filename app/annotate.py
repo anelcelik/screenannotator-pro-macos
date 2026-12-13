@@ -8635,7 +8635,8 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
             ok = False
             lines.append(f"FAIL  {name}\n{traceback.format_exc()}")
 
-    check("ffmpeg", lambda: find_ffmpeg() and ffmpeg_version() or 1 / 0)
+    check("ffmpeg", lambda: find_ffmpeg() and ffmpeg_version()
+          or _raise(f"no ffmpeg; next to the app: {os.listdir(os.path.dirname(sys.executable))}"))
     check("hashlib", lambda: hashlib.sha256(b"x").hexdigest()[:12])
     check("packaged", platform_os.is_packaged)
     check("startup", platform_os.startup_status)
@@ -8686,6 +8687,10 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
         pass
     print("\n".join(lines))
     return 0 if ok else 1
+
+
+def _raise(message):
+    raise RuntimeError(message)
 
 
 def _has_encoder(name: str) -> str:

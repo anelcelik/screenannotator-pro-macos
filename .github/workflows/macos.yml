@@ -85,6 +85,16 @@ jobs:
           "$H" call '{"cmd":"windows"}' || true
           "$H" call '{"cmd":"mics"}' || true
           "$H" call '{"cmd":"ocr_languages"}'
+      - name: Helper does real work (screenshot, text recognition, recordings)
+        env:
+          SCREEN_ANNOTATOR_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg
+        run: python macos/smoke_helper.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: helper-smoke
+          path: smoke/
+          if-no-files-found: ignore
       - name: Tests, one file at a time (a crash in one can't hide the others)
         env:
           SCREEN_ANNOTATOR_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg

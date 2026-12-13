@@ -77,8 +77,10 @@ def find_ffmpeg(refresh: bool = False) -> str | None:
     if env:
         candidates.append(env)
 
-    # Next to the frozen executable, and inside the PyInstaller bundle.
-    bases = [os.path.dirname(os.path.abspath(sys.argv[0])),
+    # Next to the frozen executable (sys.executable: inside a Mac app bundle
+    # argv[0] isn't the program's path), and inside the PyInstaller bundle.
+    bases = [os.path.dirname(os.path.abspath(sys.executable)),
+             os.path.dirname(os.path.abspath(sys.argv[0])),
              os.path.dirname(os.path.abspath(__file__))]
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
