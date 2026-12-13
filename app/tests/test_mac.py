@@ -155,3 +155,22 @@ def test_mac_only(qapp):
     hk = H._CarbonBackend()
     assert hk.apply({}) == {}
     hk.stop()
+
+
+def test_mac_first_run_asks_before_the_tips(A, overlay, monkeypatch):
+    """The permission explanation and the welcome tips both opened at start
+    and the tip covered the dialog's buttons: one after the other now."""
+    order = []
+    monkeypatch.setattr(A.mac_helper, "available", lambda: True)
+    monkeypatch.setattr(A.mac_helper, "permissions", lambda: {"screen": False})
+    monkeypatch.setattr(A.ConfirmDialog, "exec", lambda self: order.append("dialog") or 0)
+    overlay.settings.set("mac_permission_asked", False)
+    A._first_run_mac(overlay, then=lambda: order.append("tips"))
+    assert order == ["dialog", "tips"]
+    A._first_run_mac(overlay, then=lambda: order.append("tips"))     # once only
+    assert order == ["dialog", "tips", "tips"]
+    # Allowed already (the helper says True, not "granted"): no dialog at all
+    overlay.settings.set("mac_permission_asked", False)
+    monkeypatch.setattr(A.mac_helper, "permissions", lambda: {"screen": True})
+    A._first_run_mac(overlay, then=lambda: order.append("tips"))
+    assert order == ["dialog", "tips", "tips", "tips"]

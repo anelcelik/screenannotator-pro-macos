@@ -8772,19 +8772,26 @@ class _PermissionAsk(QObject):
 
     def start(self):
         def run():
-            self.answered.emit(mac_helper.request_permission(self._kind))
+            try:
+                granted = mac_helper.request_permission(self._kind)
+            except Exception:           # noqa: BLE001 — the helper went away
+                granted = False
+            self.answered.emit(granted)
         threading.Thread(target=run, daemon=True, name="permission").start()
 
 
-def _first_run_mac(overlay):
+def _first_run_mac(overlay, then=lambda: None):
     """Once: explain the Screen Recording permission and ask for it. Without
-    it screenshots, Snip & Read and recording can't see other apps."""
+    it screenshots, Snip & Read and recording can't see other apps. `then`
+    runs afterwards (the welcome tips), so two windows never ask at once."""
     settings = overlay.settings
     if settings.get("mac_permission_asked") or not mac_helper.available():
+        then()
         return
-    if mac_helper.permissions().get("screen") == "granted":
+    if mac_helper.permissions().get("screen") is True:     # allowed already
         settings.set("mac_permission_asked", True)
         settings.save()
+        then()
         return
     settings.set("mac_permission_asked", True)
     settings.save()
@@ -8795,10 +8802,14 @@ def _first_run_mac(overlay):
             "allow Screen & System Audio Recording for Screen Annotator Pro.\n\n"
             "Everything stays on your Mac — nothing is sent anywhere.",
             "Continue", overlay).exec():
+        # macOS's own prompt offers "Open System Settings"; a feature that
+        # needs the permission later says so again, with a link.
         asker = _PermissionAsk("screen", overlay)
-        asker.answered.connect(lambda ok: None if ok else platform_mac.open_settings("screen"))
+        asker.answered.connect(lambda _ok: then())
         asker.start()
         overlay._permission_ask = asker     # kept alive
+    else:
+        then()
 
 
 def main():
@@ -8890,12 +8901,15 @@ def main():
         if IS_MAC:
             mac_helper.helper().stop(timeout=5)
         sys.exit(code)
-    if IS_MAC:
-        QTimer.singleShot(2500, lambda: _first_run_mac(overlay))
     # Held here: a parentless window with no reference is collected at once.
     overlay._welcome = None
-    QTimer.singleShot(900, lambda: setattr(overlay, "_welcome",
-                                           maybe_show_welcome(overlay)))
+
+    def welcome():
+        overlay._welcome = maybe_show_welcome(overlay)
+    if IS_MAC:          # the permission first, then the tips
+        QTimer.singleShot(900, lambda: _first_run_mac(overlay, then=welcome))
+    else:
+        QTimer.singleShot(900, welcome)
     sys.exit(app.exec())
 
 
