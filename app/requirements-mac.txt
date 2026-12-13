@@ -1,0 +1,9 @@
+# Screen Annotator Pro for Mac — what the app and its build need.
+# (Screen capture, text recognition and the microphone are in sap-helper,
+# the Swift program in helper/; nothing else from PyPI.)
+PySide6-Essentials==6.12.1
+# Build the bootloader from source on the build Mac, so the app's main binary
+# is built with the current macOS SDK (App Store Connect checks that):
+#   PYINSTALLER_COMPILE_BOOTLOADER=1 pip install --no-binary pyinstaller pyinstaller==6.22.3
+pyinstaller==6.22.3
+pytest

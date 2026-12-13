@@ -137,13 +137,19 @@ def set_dock_scale(scale: float):
 
 set_dock_scale(DOCK_SCALE)
 
-FONT = "Segoe UI Variable"  # Archivo isn't bundled; this ships with Windows 11
+import platform as _platform
+IS_MAC = _platform.system() == "Darwin"
+# Archivo isn't bundled; Segoe UI Variable ships with Windows 11, and
+# .AppleSystemUIFont is SF Pro on a Mac.
+FONT = ".AppleSystemUIFont" if IS_MAC else "Segoe UI Variable"
+MOD = "⌘" if IS_MAC else "Ctrl+"        # how an in-app shortcut reads
 
 # ── Tool table ────────────────────────────────────────────────────────────────
 # (id, label, shortcut, [properties], tip)
 DOCK_TOOLS = [
     # Draw
-    ("select",    "Select",        "V", [],                                 "Click or frame marks to select them; drag to move, handles to resize. Ctrl+C/V/D, Delete."),
+    ("select",    "Select",        "V", [],                                 "Click or frame marks to select them; drag to move, handles to resize. "
+     + ("⌘C/V/D, ⌫." if IS_MAC else "Ctrl+C/V/D, Delete.")),
     ("pen",       "Pen",           "P", ["color", "stroke", "opacity", "fade"],     "Draw freehand."),
     ("line",      "Line",          "L", ["color", "stroke", "opacity", "fade"],     "Hold Shift to snap to 45°."),
     ("arrow",     "Arrow",         "A", ["color", "heads", "stroke", "opacity", "fade"], "Shift snaps to 45°. To curve it: Select it, drag the middle handle."),
@@ -535,7 +541,7 @@ class ModeButton(QPushButton):
         self.setFlat(True)
         self.setStyleSheet("border:none;background:transparent;")
         self._passthrough = False
-        self._shortcut = "Ctrl+Shift+A"
+        self._shortcut = "⌃⇧A" if IS_MAC else "Ctrl+Shift+A"
         self._sync_tip()
 
     def set_passthrough(self, on: bool):
@@ -600,7 +606,7 @@ class RecordButton(QPushButton):
         self.setStyleSheet("border:none;background:transparent;")
         self._recording = False
         self._elapsed   = "00:00"
-        self._shortcut  = "Ctrl+Alt+R"
+        self._shortcut  = "⌃⇧R" if IS_MAC else "Ctrl+Alt+R"
         self._sync_tip()
 
     def set_shortcut_label(self, text: str):
@@ -907,9 +913,9 @@ class Toolbar(QWidget):
         hl.setContentsMargins(0, 0, 0, 0)
         hl.setSpacing(0)
         for tid, tip, fn in (
-            ("undo",  "Undo — Ctrl+Z", self.canvas.undo),
-            ("redo",  "Redo — Ctrl+Y", self.canvas.redo),
-            ("clear", "Clear all — C  (Ctrl+Z brings it back)",
+            ("undo",  f"Undo — {MOD}Z", self.canvas.undo),
+            ("redo",  "Redo — ⇧⌘Z" if IS_MAC else "Redo — Ctrl+Y", self.canvas.redo),
+            ("clear", f"Clear all — C  ({MOD}Z brings it back)",
              self.overlay.clear_marks),
         ):
             b = ActionButton(tid, tip)
@@ -952,7 +958,9 @@ class Toolbar(QWidget):
         st.clicked.connect(self._open_settings)
         row1.addWidget(st)
 
-        pz = ActionButton("pause", "Pause — hide the overlay, resume from the tray")
+        pz = ActionButton("pause", "Pause — hide everything, bring it back from the "
+                          "menu bar" if IS_MAC else
+                          "Pause — hide the overlay, resume from the tray")
         pz.clicked.connect(self.overlay.toggle)
         row1.addWidget(pz)
 
@@ -965,7 +973,7 @@ class Toolbar(QWidget):
         row1.addWidget(mn)
 
         row1.addWidget(_vrule())
-        ex = ActionButton("close", "Exit", danger=True)
+        ex = ActionButton("close", "Quit" if IS_MAC else "Exit", danger=True)
         ex.clicked.connect(self.overlay.request_exit)
         row1.addWidget(ex)
 
@@ -1134,7 +1142,7 @@ class Toolbar(QWidget):
         if editing:
             label, key = f"Selected {label.lower()}", "V"
             props = [pr for pr in props if pr != "fade"]
-            tip = "Changes apply to the selected marks. Ctrl+Z undoes them."
+            tip = f"Changes apply to the selected marks. {MOD}Z undoes them."
 
         # name + key, flush left
         name_box = QWidget()
@@ -1570,8 +1578,10 @@ class Toolbar(QWidget):
     def _position(self):
         self.adjustSize()
         geo = QApplication.primaryScreen().availableGeometry()
-        x = max(12, (geo.width() - self.width()) // 2)
-        y = max(12, geo.height() - self.height() - 28)
+        # availableGeometry() doesn't start at 0,0 when the taskbar (or the
+        # Mac's menu bar) is on the top or the left.
+        x = geo.x() + max(12, (geo.width() - self.width()) // 2)
+        y = geo.y() + max(12, geo.height() - self.height() - 28)
         self.move(x, y)
 
     def _restore_position(self):

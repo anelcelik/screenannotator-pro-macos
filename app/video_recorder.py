@@ -96,7 +96,15 @@ def find_ffmpeg(refresh: bool = False) -> str | None:
     return _ffmpeg_cache
 
 
-FFMPEG_HELP = (
+FFMPEG_HELP_MAC = (
+    "This copy of Screen Annotator Pro is missing its video converter, so "
+    "GIFs, trimming and exports aren't available. Reinstall the app from the "
+    "App Store.\n\n"
+    "Running from source? Install ffmpeg (brew install ffmpeg) or point the "
+    f"{FFMPEG_ENV} environment variable at a binary."
+)
+
+FFMPEG_HELP = FFMPEG_HELP_MAC if IS_MAC else (
     "Recording needs ffmpeg, and it wasn't found on this machine.\n\n"
     "Install it once and recording lights up:\n"
     "  •  Windows:  winget install Gyan.FFmpeg   (or drop ffmpeg.exe next to "
@@ -192,11 +200,49 @@ def parse_dshow_devices(listing: str, kind: str = "audio") -> list[str]:
 _video_devices_cache: list[str] | None = None
 
 
+def parse_avfoundation_devices(listing: str, kind: str = "video") -> list[str]:
+    """Device names out of `ffmpeg -f avfoundation -list_devices true -i ""`:
+        [AVFoundation indev @ 0x…] AVFoundation video devices:
+        [AVFoundation indev @ 0x…] [0] FaceTime HD Camera
+        [AVFoundation indev @ 0x…] [1] Capture screen 0
+        [AVFoundation indev @ 0x…] AVFoundation audio devices:
+    The "Capture screen" entries are displays, not cameras."""
+    names, section = [], ""
+    for line in listing.splitlines():
+        if "AVFoundation video devices" in line:
+            section = "video"
+            continue
+        if "AVFoundation audio devices" in line:
+            section = "audio"
+            continue
+        m = re.search(r"\]\s*\[(\d+)\]\s*(.+?)\s*$", line)
+        if not m or section != kind:
+            continue
+        name = m.group(2)
+        if kind == "video" and name.startswith("Capture screen"):
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
 def list_video_devices(ffmpeg: str | None = None, refresh: bool = False) -> list[str]:
-    """Cameras ffmpeg can open: DirectShow names on Windows, /dev/video* on
-    Linux."""
+    """Cameras ffmpeg can open: DirectShow names on Windows, AVFoundation
+    names on a Mac, /dev/video* on Linux."""
     global _video_devices_cache
     if _video_devices_cache is not None and not refresh:
+        return _video_devices_cache
+    if IS_MAC:
+        ffmpeg = ffmpeg or find_ffmpeg()
+        if not ffmpeg:
+            return []
+        try:
+            proc = subprocess.run(
+                [ffmpeg, "-hide_banner", "-f", "avfoundation", "-list_devices",
+                 "true", "-i", ""], capture_output=True, text=True, timeout=15)
+        except Exception:
+            return []
+        _video_devices_cache = parse_avfoundation_devices(proc.stderr or "", "video")
         return _video_devices_cache
     if not IS_WIN:
         _video_devices_cache = sorted(str(p) for p in Path("/dev").glob("video*"))
@@ -454,6 +500,10 @@ QUALITY_PRESETS = {
 
 def default_output_dir() -> str:
     home = Path.home()
+    if IS_MAC:
+        # Movies inside the sandbox container is a link to the real one
+        # (the assets.movies.read-write entitlement).
+        return str(home / "Movies" / "Screen Annotator Pro")
     for candidate in (home / "Videos", home / "Movies"):
         if candidate.is_dir():
             return str(candidate / "ScreenAnnotatorPro")
@@ -800,8 +850,11 @@ _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd
 
 def list_windows() -> list[tuple[int, str, QRect]]:
     """The windows you can see, front to back: (handle, title, rectangle in
-    Qt coordinates). Windows only — elsewhere [] and the caller lets you drag
-    an area instead."""
+    Qt coordinates). Windows and macOS (where the handle is the app's pid) —
+    elsewhere [] and the caller lets you drag an area instead."""
+    if IS_MAC:
+        import mac_helper
+        return mac_helper.list_windows() if mac_helper.available() else []
     if platform.system() != "Windows":
         return []
     import ctypes
@@ -852,6 +905,10 @@ def list_windows() -> list[tuple[int, str, QRect]]:
 
 
 def bring_to_front(hwnd: int):
+    if IS_MAC and hwnd:
+        import platform_mac
+        platform_mac.activate_pid(hwnd)       # on a Mac the handle is the pid
+        return
     if platform.system() == "Windows" and hwnd:
         import ctypes
         from ctypes import wintypes
@@ -1739,9 +1796,41 @@ GIF_WIDTHS = [0, 1280, 960, 720, 480]        # 0 = leave it alone
 GIF_RATES = [10, 12, 15, 24]
 
 
+def mac_h264_args(size: tuple[int, int] | None, fps: int = 30,
+                  quality: str = "balanced") -> list[str]:
+    """H.264 with the Mac's own encoder (VideoToolbox) — the App Store build
+    carries an LGPL ffmpeg, without x264. A bitrate rather than -q:v, which
+    only Apple silicon's hardware encoder understands; -allow_sw lets the
+    software encoder take over where there is no hardware one (a VM)."""
+    w, h = size if size and size[0] > 0 and size[1] > 0 else (1920, 1080)
+    return ["-c:v", "h264_videotoolbox", "-allow_sw", "1", "-profile:v", "high",
+            "-b:v", str(gpu_bitrate(w, h, fps, quality)), "-pix_fmt", "yuv420p"]
+
+
+def probe_video_size(path: str) -> tuple[int, int] | None:
+    """Width and height of the first video stream, from ffmpeg's banner."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg or not os.path.exists(path):
+        return None
+    try:
+        out = subprocess.run([ffmpeg, "-hide_banner", "-i", path],
+                             capture_output=True, text=True, timeout=20,
+                             creationflags=_NO_WINDOW)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in (out.stderr or "").splitlines():
+        if "Video:" in line:
+            m = re.search(r"[ ,](\d{2,5})x(\d{2,5})[ ,\[]", line)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None
+
+
 def convert_command(ffmpeg: str, src: str, dst: str, kind: str,
                     fps: int = 12, width: int = 0,
-                    progress: bool = True) -> list[str]:
+                    progress: bool = True,
+                    size: tuple[int, int] | None = None,
+                    mac: bool | None = None) -> list[str]:
     """The ffmpeg command line for one export. Split out so it can be read
     (and tested) without running anything."""
     if kind not in EXPORT_FORMATS:
@@ -1770,6 +1859,13 @@ def convert_command(ffmpeg: str, src: str, dst: str, kind: str,
         cmd += ["-c:v", "libvpx-vp9", "-crf", "34", "-b:v", "0",
                 "-row-mt", "1", "-deadline", "good", "-cpu-used", "4",
                 "-c:a", "libopus", "-b:a", "128k"]
+    elif IS_MAC if mac is None else mac:      # mp4, VideoToolbox
+        if scale:
+            cmd += ["-vf", scale]
+        if width and size and size[0] > 0:
+            size = (width, round(size[1] * width / size[0]))
+        cmd += mac_h264_args(size, 30, "small") + [
+            "-movflags", "+faststart", "-c:a", "aac", "-b:a", "160k"]
     else:                                     # mp4
         if scale:
             cmd += ["-vf", scale]
@@ -1782,7 +1878,8 @@ def convert_command(ffmpeg: str, src: str, dst: str, kind: str,
 
 
 def trim_command(ffmpeg: str, src: str, dst: str, start: float, end: float,
-                 progress: bool = True) -> list[str]:
+                 progress: bool = True, size: tuple[int, int] | None = None,
+                 mac: bool | None = None) -> list[str]:
     """Keep `start`–`end` seconds of a recording. Re-encoded rather than
     stream-copied: a copy can only cut on a keyframe, which is seconds away
     in a screen recording, so the cut would land in the wrong place."""
@@ -1792,10 +1889,13 @@ def trim_command(ffmpeg: str, src: str, dst: str, start: float, end: float,
     if progress:
         cmd += ["-progress", "pipe:1", "-nostats"]
     # -ss before -i seeks fast; re-encoding makes it frame-accurate anyway.
-    cmd += ["-ss", f"{start:.3f}", "-i", src, "-t", f"{end - start:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-            "-c:a", "aac", "-b:a", "160k", dst]
+    cmd += ["-ss", f"{start:.3f}", "-i", src, "-t", f"{end - start:.3f}"]
+    if IS_MAC if mac is None else mac:
+        cmd += mac_h264_args(size, 30, "high")
+    else:
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                "-pix_fmt", "yuv420p"]
+    cmd += ["-movflags", "+faststart", "-c:a", "aac", "-b:a", "160k", dst]
     return cmd
 
 
@@ -1896,12 +1996,15 @@ class MediaConverter(QObject):
             return False
 
         self._cancelled = False
+        # The Mac's encoder takes a bitrate, so it needs the picture's size.
+        size = probe_video_size(src) if IS_MAC and kind in ("trim", "mp4") else None
         if kind == "trim":
             start, end = trim
-            cmd = trim_command(ffmpeg, src, dst, start, end)
+            cmd = trim_command(ffmpeg, src, dst, start, end, size=size)
             duration = end - start
         else:
-            cmd = convert_command(ffmpeg, src, dst, kind, fps=fps, width=width)
+            cmd = convert_command(ffmpeg, src, dst, kind, fps=fps, width=width,
+                                  size=size)
         self._thread = threading.Thread(
             target=self._run, args=(cmd, dst, duration), daemon=True,
             name="video-convert")

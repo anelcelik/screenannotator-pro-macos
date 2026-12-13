@@ -94,7 +94,7 @@ def test_the_pens_eraser_end_erases_then_hands_the_tool_back(A):
 
 def test_trim_command_reencodes_the_kept_part(A):
     import video_recorder as vr
-    cmd = vr.trim_command("ffmpeg", "in.mp4", "out.mp4", 2.5, 10.0)
+    cmd = vr.trim_command("ffmpeg", "in.mp4", "out.mp4", 2.5, 10.0, mac=False)
     assert cmd[cmd.index("-ss") + 1] == "2.500" and cmd[cmd.index("-t") + 1] == "7.500"
     assert cmd.index("-ss") < cmd.index("-i") and "libx264" in cmd
     with pytest.raises(vr.RecorderError):

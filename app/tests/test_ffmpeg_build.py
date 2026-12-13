@@ -14,6 +14,7 @@ import video_recorder as VR
 
 FF = os.environ.get("SCREEN_ANNOTATOR_FFMPEG") or VR.find_ffmpeg()
 WIN = sys.platform == "win32"
+MAC = sys.platform == "darwin"
 pytestmark = pytest.mark.skipif(not FF, reason="no ffmpeg")
 
 
@@ -35,8 +36,21 @@ def missing(flag, wanted):
 
 
 def test_encoders():
-    wanted = ["libx264", "libvpx-vp9", "libopus", "aac", "gif", "png", "rawvideo"]
+    wanted = ["libvpx-vp9", "libopus", "aac", "gif", "png", "rawvideo"]
+    if MAC:     # the App Store build: the Mac's own H.264 encoder, no x264
+        wanted.append("h264_videotoolbox")
+    else:
+        wanted.append("libx264")
     assert not missing("-encoders", wanted + (["h264_mf"] if WIN else []))
+
+
+@pytest.mark.skipif(not MAC, reason="the Mac build's licence")
+def test_mac_build_is_lgpl():
+    """GPL code (x264, --enable-gpl) can't go into an App Store app."""
+    conf = subprocess.run([FF, "-hide_banner", "-buildconf"], capture_output=True,
+                          text=True, timeout=60).stdout
+    assert "--enable-gpl" not in conf and "libx264" not in conf
+    assert "libx264" not in names("-encoders")
 
 
 def test_decoders():
@@ -55,5 +69,6 @@ def test_filters():
 def test_formats_and_devices():
     assert not missing("-muxers", ["mp4", "webm", "gif", "image2pipe", "rawvideo"])
     assert not missing("-demuxers", ["rawvideo", "mov", "concat", "wav", "matroska"])
-    assert not missing("-devices", ["lavfi"] + (["dshow"] if WIN else []))
+    assert not missing("-devices", ["lavfi"] + (["dshow"] if WIN else [])
+                       + (["avfoundation"] if MAC else []))
     assert not missing("-bsfs", ["vp9_superframe"])

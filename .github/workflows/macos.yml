@@ -1,0 +1,195 @@
+name: Build and test the Mac app
+
+# Every push: build the LGPL ffmpeg (cached), the Swift helper and the app on
+# an Apple silicon runner, run the tests, run the finished app's --self-test
+# inside its sandbox, start it for real and take a screenshot.
+#
+# Run workflow (workflow_dispatch) → the ad-hoc signed app as an artifact.
+# With the App Store secrets set (see docs/APPSTORE.md) and "upload" ticked,
+# it is signed for the App Store, packaged and uploaded to App Store Connect.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign for the App Store and upload to App Store Connect
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  ffmpeg:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reuse the build for this script
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ffmpeg-out
+          key: ffmpeg-mac-arm64-${{ hashFiles('macos/build-ffmpeg-mac.sh') }}
+      - name: Build ffmpeg (LGPL, arm64)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          brew install pkgconf autoconf automake libtool
+          bash macos/build-ffmpeg-mac.sh ffmpeg-out
+      - name: What went in
+        run: |
+          ls -la ffmpeg-out
+          ffmpeg-out/ffmpeg -hide_banner -buildconf
+          otool -L ffmpeg-out/ffmpeg
+          lipo -archs ffmpeg-out/ffmpeg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-mac
+          path: ffmpeg-out
+          retention-days: 1
+
+  app:
+    needs: ffmpeg
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-mac
+          path: vendor
+      - run: chmod +x vendor/ffmpeg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Python packages (PyInstaller's bootloader built here, with this SDK)
+        env:
+          PYINSTALLER_COMPILE_BOOTLOADER: '1'
+          MACOSX_DEPLOYMENT_TARGET: '14.0'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install PySide6-Essentials==6.12.1 pytest
+          python -m pip install --no-binary pyinstaller pyinstaller==6.22.3
+
+      - name: Swift helper
+        run: |
+          cd helper
+          swift build -c release --arch arm64
+          .build/arm64-apple-macosx/release/sap-helper --version || .build/release/sap-helper --version
+      - name: Helper answers (no permissions on a runner — so just what it can say)
+        run: |
+          H="$(cd helper && swift build -c release --arch arm64 --show-bin-path)/sap-helper"
+          echo "SCREEN_ANNOTATOR_HELPER=$H" >> "$GITHUB_ENV"
+          "$H" call '{"cmd":"hello"}'
+          "$H" call '{"cmd":"permissions"}'
+          "$H" call '{"cmd":"displays"}' || true
+          "$H" call '{"cmd":"mics"}' || true
+          "$H" call '{"cmd":"ocr_languages"}'
+
+      - name: Tests
+        env:
+          SCREEN_ANNOTATOR_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg
+        run: |
+          cd app
+          python -m pytest tests -q -rs
+
+      - name: Build the app
+        env:
+          SAP_BUILD: ${{ github.run_number }}
+          PYTHON: python
+        run: bash macos/build.sh
+
+      - name: Self-test of the finished app, inside its sandbox
+        run: |
+          "dist/Screen Annotator Pro.app/Contents/MacOS/ScreenAnnotatorPro" --self-test
+
+      - name: Start it for real and take a screenshot
+        env:
+          QT_QPA_PLATFORM: cocoa
+        run: |
+          open -n "dist/Screen Annotator Pro.app"
+          sleep 12
+          mkdir -p shots
+          screencapture -x shots/running.png || true
+          pgrep -fl ScreenAnnotatorPro
+          pgrep -fl sap-helper || true
+          log show --last 2m --style compact --predicate 'process == "ScreenAnnotatorPro" OR process == "sap-helper"' | tail -60 || true
+          pkill -f ScreenAnnotatorPro || true
+
+      - name: App Store checks (what App Store Connect would reject)
+        run: |
+          APP="dist/Screen Annotator Pro.app"
+          plutil -p "$APP/Contents/Info.plist"
+          lipo -archs "$APP/Contents/MacOS/ScreenAnnotatorPro"
+          otool -l "$APP/Contents/MacOS/ScreenAnnotatorPro" | grep -A4 LC_BUILD_VERSION
+          # Nothing linked from Homebrew or outside the bundle/system.
+          ! find "$APP/Contents" -type f -perm -u+x -exec sh -c 'file -b "$1" | grep -q Mach-O && otool -L "$1"' _ {} \; \
+              | grep -E '^\s+/(opt/homebrew|usr/local)/'
+          # Every executable is sandboxed.
+          for exe in ScreenAnnotatorPro sap-helper ffmpeg; do
+            codesign -d --entitlements - --xml "$APP/Contents/MacOS/$exe" 2>/dev/null \
+                | grep -q com.apple.security.app-sandbox || { echo "$exe is not sandboxed"; exit 1; }
+          done
+
+      - name: Zip
+        run: |
+          ditto -c -k --keepParent "dist/Screen Annotator Pro.app" ScreenAnnotatorPro-mac-arm64.zip
+          ls -la ScreenAnnotatorPro-mac-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
+          retention-days: 5
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: ScreenAnnotatorPro-mac-arm64
+          path: ScreenAnnotatorPro-mac-arm64.zip
+          retention-days: 5
+
+      # ── App Store: only with the secrets in place and asked for ───────────
+      - name: Sign for the App Store, package and upload
+        if: github.event_name == 'workflow_dispatch' && inputs.upload
+        env:
+          DIST_CERT_P12: ${{ secrets.MAC_DIST_CERT_P12 }}
+          INSTALLER_CERT_P12: ${{ secrets.MAC_INSTALLER_CERT_P12 }}
+          CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          PROFILE_B64: ${{ secrets.MAC_PROVISIONING_PROFILE }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          for v in DIST_CERT_P12 INSTALLER_CERT_P12 CERT_PASSWORD PROFILE_B64 TEAM_ID ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            [[ -n "${!v}" ]] || { echo "secret for $v is missing — see docs/APPSTORE.md"; exit 1; }
+          done
+          KC="$RUNNER_TEMP/sign.keychain-db"; KCPW="$(uuidgen)"
+          security create-keychain -p "$KCPW" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPW" "$KC"
+          echo "$DIST_CERT_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          echo "$INSTALLER_CERT_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security import "$RUNNER_TEMP/installer.p12" -k "$KC" -P "$CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/productbuild
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPW" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          echo "$PROFILE_B64" | base64 --decode > "$RUNNER_TEMP/app.provisionprofile"
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KC" | grep -o '"Apple Distribution: [^"]*"' | head -1 | tr -d '"')"
+          INSTALLER_IDENTITY="$(security find-identity -v "$KC" | grep -o '"3rd Party Mac Developer Installer: [^"]*"' | head -1 | tr -d '"')"
+          SIGN_IDENTITY="$SIGN_IDENTITY" TEAM_ID="$TEAM_ID" PROVISIONING_PROFILE="$RUNNER_TEMP/app.provisionprofile" \
+              bash macos/sign.sh "dist/Screen Annotator Pro.app"
+          INSTALLER_IDENTITY="$INSTALLER_IDENTITY" \
+              bash macos/package-appstore.sh "dist/Screen Annotator Pro.app" --upload
+          security delete-keychain "$KC"

@@ -13,6 +13,13 @@ reported back instead of silently doing nothing. It also costs nothing per
 keystroke, unlike a keyboard hook that runs Python for every key pressed in
 every app.
 
+On a Mac each shortcut is a Carbon hot key (RegisterEventHotKey): the same
+"the key is ours while we hold it" behaviour, no Accessibility or Input
+Monitoring permission needed, and allowed in the App Sandbox. Qt calls the
+Command key Ctrl and the Control key Meta, and the stored format follows Qt:
+"<ctrl>" is ⌘ on a Mac and "<cmd>" is ⌃ — so whatever ShortcutCapture records
+from a key press is what gets registered.
+
 X11 still uses pynput. Wayland has no global shortcuts at all.
 """
 
@@ -23,6 +30,7 @@ from PySide6.QtCore import QAbstractNativeEventFilter, QTimer
 from PySide6.QtWidgets import QApplication, QWidget
 
 IS_WIN = platform.system() == "Windows"
+IS_MAC = platform.system() == "Darwin"
 
 MODIFIERS = ("ctrl", "alt", "shift", "cmd")          # canonical order
 
@@ -56,6 +64,17 @@ _DISPLAY = {
     "pause": "Pause", "esc": "Esc",
 }
 _MOD_DISPLAY = {"ctrl": "Ctrl", "alt": "Alt", "shift": "Shift", "cmd": "Win"}
+
+# On a Mac: Qt's Ctrl is ⌘ and its Meta (stored as "cmd") is ⌃. Symbols in
+# the order macOS menus use, ⌃⌥⇧⌘, with no "+" between them.
+_MAC_MOD_DISPLAY = {"cmd": "⌃", "alt": "⌥", "shift": "⇧", "ctrl": "⌘"}
+_MAC_MOD_ORDER = ("cmd", "alt", "shift", "ctrl")
+_MAC_DISPLAY = {
+    "space": "Space", "left": "←", "right": "→", "up": "↑", "down": "↓",
+    "home": "Home", "end": "End", "page_up": "PgUp", "page_down": "PgDn",
+    "insert": "Help", "delete": "⌦", "tab": "⇥", "enter": "↩",
+    "backspace": "⌫", "print_screen": "F13", "pause": "F14", "esc": "Esc",
+}
 
 
 def _split(text: str) -> list[str]:
@@ -107,12 +126,16 @@ def canonical(combo: str | None) -> str:
     return "+".join(out)
 
 
-def display(combo: str | None) -> str:
-    """Human form: "Ctrl+Alt+R". Empty string for no shortcut."""
+def display(combo: str | None, mac: bool | None = None) -> str:
+    """Human form: "Ctrl+Alt+R" — or "⌃⌥R" on a Mac. Empty string for no
+    shortcut."""
     parsed = parse(combo)
     if not parsed:
         return ""
     mods, key = parsed
+    if IS_MAC if mac is None else mac:
+        return "".join(_MAC_MOD_DISPLAY[m] for m in _MAC_MOD_ORDER if m in mods) \
+            + _MAC_DISPLAY.get(key, key.upper())
     out = [_MOD_DISPLAY[m] for m in MODIFIERS if m in mods]
     out.append(_DISPLAY.get(key, key.upper()))
     return "+".join(out)
@@ -131,8 +154,13 @@ def problem(combo: str | None) -> str:
         return "Esc is taken — it switches the overlay to click-through."
     is_fkey = key.startswith("f") and key[1:].isdigit()
     if not (mods & {"ctrl", "alt", "cmd"}) and not is_fkey:
+        if IS_MAC:
+            return ("Add ⌃, ⌥ or ⌘ — on its own, or with only ⇧, this key "
+                    "would fire every time you type it.")
         return ("Add Ctrl, Alt or Win — on its own, or with only Shift, "
                 "this key would fire every time you type it.")
+    if IS_MAC and key not in MAC_KEYCODES:
+        return "That key can't be a shortcut on a Mac."
     return ""
 
 
@@ -326,6 +354,142 @@ class _PynputBackend:
             self._listener = None
 
 
+# ── macOS: Carbon hot keys ───────────────────────────────────────────────────
+
+# Key codes by position on an ANSI (US) keyboard — what RegisterEventHotKey
+# takes. A shortcut is a physical key, like on Windows.
+MAC_KEYCODES = {
+    "a": 0x00, "s": 0x01, "d": 0x02, "f": 0x03, "h": 0x04, "g": 0x05, "z": 0x06,
+    "x": 0x07, "c": 0x08, "v": 0x09, "b": 0x0B, "q": 0x0C, "w": 0x0D, "e": 0x0E,
+    "r": 0x0F, "y": 0x10, "t": 0x11, "o": 0x1F, "u": 0x20, "i": 0x22, "p": 0x23,
+    "l": 0x25, "j": 0x26, "k": 0x28, "n": 0x2D, "m": 0x2E,
+    "1": 0x12, "2": 0x13, "3": 0x14, "4": 0x15, "6": 0x16, "5": 0x17, "9": 0x19,
+    "7": 0x1A, "8": 0x1C, "0": 0x1D,
+    "=": 0x18, "-": 0x1B, "]": 0x1E, "[": 0x21, "'": 0x27, ";": 0x29, "\\": 0x2A,
+    ",": 0x2B, "/": 0x2C, ".": 0x2F, "`": 0x32,
+    "space": 0x31, "enter": 0x24, "tab": 0x30, "backspace": 0x33, "esc": 0x35,
+    "delete": 0x75, "home": 0x73, "end": 0x77, "page_up": 0x74, "page_down": 0x79,
+    "left": 0x7B, "right": 0x7C, "down": 0x7D, "up": 0x7E, "insert": 0x72,
+    "print_screen": 0x69, "pause": 0x6B,                  # F13, F14 on a Mac
+    "f1": 0x7A, "f2": 0x78, "f3": 0x63, "f4": 0x76, "f5": 0x60, "f6": 0x61,
+    "f7": 0x62, "f8": 0x64, "f9": 0x65, "f10": 0x6D, "f11": 0x67, "f12": 0x6F,
+    "f13": 0x69, "f14": 0x6B, "f15": 0x71, "f16": 0x6A, "f17": 0x40, "f18": 0x4F,
+    "f19": 0x50, "f20": 0x5A,
+}
+
+CMD_KEY, SHIFT_KEY, OPTION_KEY, CONTROL_KEY = 0x100, 0x200, 0x800, 0x1000
+EVENT_HOT_KEY_EXISTS = -9878
+
+
+def mac_modifiers(mods) -> int:
+    """Carbon modifier bits. Qt's names: "ctrl" is ⌘, "cmd" (Meta) is ⌃."""
+    flags = 0
+    if "ctrl" in mods:
+        flags |= CMD_KEY
+    if "cmd" in mods:
+        flags |= CONTROL_KEY
+    if "alt" in mods:
+        flags |= OPTION_KEY
+    if "shift" in mods:
+        flags |= SHIFT_KEY
+    return flags
+
+
+def _fourcc(text: str) -> int:
+    return int.from_bytes(text.encode("ascii"), "big")
+
+
+class _CarbonBackend:
+    """RegisterEventHotKey with one application event handler. Carbon hands
+    kEventHotKeyPressed to the app's event target, which Cocoa — and so Qt's
+    event loop — dispatches on the main thread."""
+
+    name = "carbon"
+
+    def __init__(self):
+        import ctypes
+        c = ctypes
+        lib = c.cdll.LoadLibrary("/System/Library/Frameworks/Carbon.framework/Carbon")
+
+        class EventTypeSpec(c.Structure):
+            _fields_ = [("eventClass", c.c_uint32), ("eventKind", c.c_uint32)]
+
+        class EventHotKeyID(c.Structure):
+            _fields_ = [("signature", c.c_uint32), ("id", c.c_uint32)]
+
+        handler_type = c.CFUNCTYPE(c.c_int32, c.c_void_p, c.c_void_p, c.c_void_p)
+        lib.GetApplicationEventTarget.restype = c.c_void_p
+        lib.GetApplicationEventTarget.argtypes = []
+        lib.InstallEventHandler.restype = c.c_int32
+        lib.InstallEventHandler.argtypes = [c.c_void_p, handler_type, c.c_ulong,
+                                            c.POINTER(EventTypeSpec), c.c_void_p,
+                                            c.POINTER(c.c_void_p)]
+        lib.RegisterEventHotKey.restype = c.c_int32
+        lib.RegisterEventHotKey.argtypes = [c.c_uint32, c.c_uint32, EventHotKeyID,
+                                            c.c_void_p, c.c_uint32, c.POINTER(c.c_void_p)]
+        lib.UnregisterEventHotKey.restype = c.c_int32
+        lib.UnregisterEventHotKey.argtypes = [c.c_void_p]
+        lib.GetEventParameter.restype = c.c_int32
+        lib.GetEventParameter.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32,
+                                          c.POINTER(c.c_uint32), c.c_ulong,
+                                          c.POINTER(c.c_ulong), c.c_void_p]
+        self._c, self._lib, self._HotKeyID = c, lib, EventHotKeyID
+        self._signature = _fourcc("SAPk")
+        self._handler = handler_type(self._on_event)        # must stay referenced
+        spec = EventTypeSpec(_fourcc("keyb"), 5)            # kEventHotKeyPressed
+        self._handler_ref = c.c_void_p()
+        status = lib.InstallEventHandler(lib.GetApplicationEventTarget(), self._handler,
+                                         1, c.byref(spec), None,
+                                         c.byref(self._handler_ref))
+        if status != 0:
+            raise OSError(f"InstallEventHandler failed ({status})")
+        self._keys: dict[int, tuple] = {}
+
+    def _on_event(self, _call, event, _data):
+        try:
+            hot = self._HotKeyID()
+            status = self._lib.GetEventParameter(
+                event, _fourcc("----"), _fourcc("hkid"), None,
+                self._c.sizeof(hot), None, self._c.byref(hot))
+            entry = self._keys.get(hot.id) if status == 0 else None
+            if entry is not None:
+                # Run it after Carbon's dispatch has returned.
+                QTimer.singleShot(0, entry[1])
+        except Exception:
+            pass
+        return 0
+
+    def _unregister(self):
+        for ref, _cb in self._keys.values():
+            self._lib.UnregisterEventHotKey(ref)
+        self._keys.clear()
+
+    def apply(self, binds: dict) -> dict:
+        self._unregister()
+        failures = {}
+        target = self._lib.GetApplicationEventTarget()
+        for hid, (name, (combo, callback)) in enumerate(binds.items(), start=1):
+            if not combo or callback is None:
+                continue
+            parsed = parse(combo)
+            code = MAC_KEYCODES.get(parsed[1]) if parsed else None
+            if code is None:
+                failures[name] = "invalid"
+                continue
+            ref = self._c.c_void_p()
+            status = self._lib.RegisterEventHotKey(
+                code, mac_modifiers(parsed[0]), self._HotKeyID(self._signature, hid),
+                target, 0, self._c.byref(ref))
+            if status == 0:
+                self._keys[hid] = (ref, callback)
+            else:
+                failures[name] = "taken" if status == EVENT_HOT_KEY_EXISTS else "failed"
+        return failures
+
+    def stop(self):
+        self._unregister()
+
+
 def _on_wayland() -> bool:
     return bool(os.environ.get("WAYLAND_DISPLAY")
                 or os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland")
@@ -335,6 +499,11 @@ def _pick_backend():
     if IS_WIN:
         try:
             return _Win32Backend()
+        except Exception:
+            return None
+    if IS_MAC:
+        try:
+            return _CarbonBackend()
         except Exception:
             return None
     if _on_wayland():

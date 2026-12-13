@@ -18,7 +18,7 @@ import hotkeys as H
 ])
 def test_round_trip(text, stored, shown):
     assert H.canonical(text) == stored
-    assert H.display(stored) == shown
+    assert H.display(stored, mac=False) == shown
     assert H.canonical(stored) == stored
 
 

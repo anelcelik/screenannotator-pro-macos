@@ -33,9 +33,14 @@ if __name__ == "__main__":
     sys.modules.setdefault("annotate", sys.modules[__name__])
 
 import hotkeys
-import ocr_win
 import redact_finder
 import platform_win
+import platform_mac
+import mac_helper
+if platform.system() == "Darwin":
+    import ocr_mac as ocr_win       # same functions: Vision instead of Windows OCR
+else:
+    import ocr_win
 from PySide6.QtWidgets import (
     QToolTip,
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QGridLayout,
@@ -70,6 +75,7 @@ from video_recorder import (
     SystemAudioCapture, system_audio_available, mix_audio_command, has_audio_stream,
     CameraFeed, camera_command, list_video_devices,
 )
+from mac_helper import MacRecorder
 
 # ── Resource path helper (dev + PyInstaller bundle) ───────────────────────────
 def _resource(rel: str) -> str:
@@ -133,11 +139,16 @@ def _cross_cursor() -> QCursor:
 
 
 # ── App identity ───────────────────────────────────────────────────────────────
-VERSION = "6.2.0"
+VERSION = "1.0.0"          # the Mac app's own version (Windows: 6.2.0)
 
 # ── Platform detection ─────────────────────────────────────────────────────────
 IS_WIN = platform.system() == "Windows"
 IS_MAC = platform.system() == "Darwin"
+# Start at login, the store's rating prompt, "was I started at login?"
+platform_os = platform_mac if IS_MAC else platform_win
+UI_FONT = ".AppleSystemUIFont" if IS_MAC else "Segoe UI"
+# ⌘ on a Mac, Ctrl elsewhere — for text that names an in-app shortcut.
+MOD = "⌘" if IS_MAC else "Ctrl+"
 
 # ── Settings ───────────────────────────────────────────────────────────────────
 _DEFAULT_SETTINGS: dict = {
@@ -212,9 +223,29 @@ _DEFAULT_SETTINGS: dict = {
     "board_style":    "white",         # whiteboard: white | black
 }
 
+if IS_MAC:
+    # ⌃⇧ + a letter: hardly any Mac app uses Control-Shift, where ⌘⇧ and ⌥⌘
+    # combinations are taken everywhere. Stored in Qt's names, where "cmd"
+    # (Meta) is the Control key — see hotkeys.py.
+    _DEFAULT_SETTINGS.update({
+        "hotkey":            "<cmd>+<shift>+a",
+        "visibility_hotkey": "<cmd>+<shift>+h",
+        "ocr_hotkey":        "<cmd>+<shift>+t",
+        "rec_hotkey":        "<cmd>+<shift>+r",
+        "screenshot_hotkey": "<cmd>+<shift>+s",
+        # A capture is one display on a Mac; "all" means the one in use.
+        "rec_area":          "screen",
+        # Folders picked in Settings, reopened through the sandbox each start.
+        "rec_dir_bookmark":  "",
+        "shot_dir_bookmark": "",
+    })
+
 def _settings_path() -> Path:
     if IS_WIN:
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
+    elif IS_MAC:
+        # Inside the app's container in the App Store build.
+        base = Path.home() / "Library" / "Application Support"
     else:
         base = Path.home() / ".config"
     return base / "ScreenAnnotatorPro" / "settings.json"
@@ -332,6 +363,10 @@ def _set_click_through(widget, on: bool) -> bool:
     # Qt's own attribute is what makes this work outside Windows: on Wayland it
     # turns into an empty input region on the surface.
     widget.setAttribute(WAtt.WA_TransparentForMouseEvents, on)
+    if IS_MAC:
+        # The attribute does nothing to a top-level window's NSWindow.
+        platform_mac.set_click_through(widget, on)
+        return True
     if not IS_WIN:
         return True
     try:
@@ -1205,13 +1240,22 @@ _VK_WATCH = sorted(_VK_SPECIAL | {0x20} | set(range(0x30, 0x3A)) | set(range(0x4
                    | set(range(0xBA, 0xC1)) | set(range(0xDB, 0xE0)))
 
 
+_MAC_VK_NAMES = {0x08: "Delete", 0x0D: "Return", 0x2E: "⌦", 0x2D: "Help",
+                 0xBA: ";", 0xBB: "=", 0xBC: ",", 0xBD: "-", 0xBE: ".", 0xBF: "/",
+                 0xC0: "`", 0xDB: "[", 0xDC: "\\", 0xDD: "]", 0xDE: "'"}
+
+
 def _vk_label(vk: int) -> str:
+    if IS_MAC and vk in _MAC_VK_NAMES:
+        return _MAC_VK_NAMES[vk]
     if vk in _VK_NAMES:
         return _VK_NAMES[vk]
     if 0x70 <= vk <= 0x87:
         return f"F{vk - 0x6F}"
     if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
         return chr(vk)
+    if not IS_WIN:
+        return f"#{vk}"
     try:
         import ctypes
         ch = ctypes.windll.user32.MapVirtualKeyW(vk, 2) & 0xFFFF   # VK → char
@@ -1227,11 +1271,14 @@ def keys_pressed(down: set, key_state=None) -> str:
     Plain typing — letters, digits, space, with or without Shift — is
     never reported."""
     if key_state is None:
-        if not IS_WIN:
+        if IS_MAC:
+            key_state = platform_mac.vk_down
+        elif not IS_WIN:
             return ""
-        import ctypes
-        get = ctypes.windll.user32.GetAsyncKeyState
-        key_state = lambda vk: bool(get(vk) & 0x8000)
+        else:
+            import ctypes
+            get = ctypes.windll.user32.GetAsyncKeyState
+            key_state = lambda vk: bool(get(vk) & 0x8000)
     ctrl, alt = key_state(0x11), key_state(0x12)
     win = key_state(0x5B) or key_state(0x5C)
     shift = key_state(0x10)
@@ -1247,6 +1294,10 @@ def keys_pressed(down: set, key_state=None) -> str:
         return ""
     if not (ctrl or alt or win) and fresh not in _VK_SPECIAL:
         return ""                                   # typing, not a shortcut
+    if IS_MAC:          # ⌃ ⌥ ⇧ ⌘, in the order macOS writes them
+        parts = [n for on, n in ((ctrl, "⌃"), (alt, "⌥"), (shift, "⇧"),
+                                 (win, "⌘")) if on]
+        return " ".join(parts + [_vk_label(fresh)])
     parts = [n for on, n in ((ctrl, "Ctrl"), (win, "Win"), (alt, "Alt"),
                              (shift, "Shift")) if on]
     return " + ".join(parts + [_vk_label(fresh)])
@@ -1284,6 +1335,29 @@ class HintSwitch(QObject):
                               QRect(obj.mapTo(top, QPoint(0, 0)), obj.size()))
             return True
         return False
+
+
+# ── Grabbing the screen ────────────────────────────────────────────────────────
+def grab_desktop(x: int, y: int, w: int, h: int) -> QPixmap:
+    """The desktop inside a global rectangle, in device pixels and tagged with
+    the screen's scale — what QScreen.grabWindow(0, …) gives on Windows.
+
+    On a Mac it comes from ScreenCaptureKit (sap-helper), with this app's own
+    windows left out (the webcam bubble excepted) — Qt's grabWindow there
+    uses the APIs macOS 15 nags about every month, and can't leave anything
+    out. A null pixmap if the screen can't be read (no Screen Recording
+    permission yet): mac_helper.permission_message() says why."""
+    if IS_MAC and mac_helper.available():
+        return mac_helper.grab(QRect(x, y, max(1, w), max(1, h)),
+                               keep_titles=(platform_mac.CAMERA_TITLE,))
+    return QApplication.primaryScreen().grabWindow(0, x, y, w, h)
+
+
+def screen_read_error() -> str:
+    """Why the last grab came back empty, in words for the user."""
+    if IS_MAC:
+        return mac_helper.permission_message()
+    return "The screen couldn't be read."
 
 
 # ── Canvas ─────────────────────────────────────────────────────────────────────
@@ -1961,10 +2035,16 @@ class Canvas(QWidget):
                 overlay = self.window()
                 overlay.hide()                # get overlay out of the way before grab
                 QApplication.processEvents()  # flush so overlay is fully hidden
-                pixmap = QApplication.primaryScreen().grabWindow(
-                    0, global_top_left.x(), global_top_left.y(),
+                pixmap = grab_desktop(
+                    global_top_left.x(), global_top_left.y(),
                     max(r.width(), 1), max(r.height(), 1)
                 )
+                if pixmap.isNull():
+                    _show_screen_error(overlay)
+                    if hasattr(overlay, "sync_window"):
+                        overlay.sync_window()
+                    self.update()
+                    return
                 dlg = OcrResultDialog(pixmap)
                 dlg.exec()
                 if hasattr(overlay, "sync_window"):
@@ -2111,6 +2191,8 @@ class Canvas(QWidget):
         if t == "ruler":
             scr = self.screen()
             scale = scr.devicePixelRatio() if scr is not None else 1.0
+            if IS_MAC:
+                scale = 1.0     # points: what designers and CSS measure in
             return RulerShape(p1, p2, col, self.pen_width, scale)
         if t == "highlight": return HighlightShape(p1, p2, col)
         if t == "blur":      return BlurShape(p1, p2)
@@ -2130,9 +2212,9 @@ class Canvas(QWidget):
         overlay = self.window()
         with _ChromeHidden(overlay):
             sr = QApplication.primaryScreen().virtualGeometry()
-            bg = QApplication.primaryScreen().grabWindow(
-                0, sr.x(), sr.y(), sr.width(), sr.height()
-            )
+            if IS_MAC and region is not None and region.isValid():
+                sr = QRect(region)      # just the part asked for, not every display
+            bg = grab_desktop(sr.x(), sr.y(), sr.width(), sr.height())
 
         # grabWindow returns device pixels, and at 125 %/150 % Qt tags the
         # pixmap with that ratio — which QPainter then applies by itself. Our
@@ -2144,6 +2226,11 @@ class Canvas(QWidget):
         p.setRenderHint(RHint.Antialiasing)
         if ratio != 1.0:
             p.scale(ratio, ratio)
+        # The marks are in canvas coordinates and the grab starts at sr. On
+        # Windows the canvas starts there too; on a Mac it covers every
+        # display while the window only shows one (see AnnotationOverlay).
+        origin = self.mapToGlobal(QPoint(0, 0))
+        p.translate(origin.x() - sr.x(), origin.y() - sr.y())
         if marks:
             self.paint_marks(p, bg.width(), bg.height(), selection=False, live=False)
         p.end()
@@ -2314,7 +2401,7 @@ class Canvas(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(QRectF(c.x() - half, c.y() - half, 2 * half, 2 * half))
         label = f"{f:.1f}".rstrip("0").rstrip(".") + "×"
-        p.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        p.setFont(QFont(UI_FONT, 9, QFont.Weight.Bold))
         tag = QRectF(c.x() - 24, box.bottom() - 30, 48, 20)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(0, 0, 0, 150))
@@ -2361,7 +2448,7 @@ class Canvas(QWidget):
         fade = 1.0 if age < self.KEY_SHOW_SECONDS - 0.4 else \
             max(0.0, (self.KEY_SHOW_SECONDS - age) / 0.4)
         area = self._key_area()
-        font = QFont("Segoe UI", 22, QFont.Weight.Bold)
+        font = QFont(UI_FONT, 22, QFont.Weight.Bold)
         fm = QFontMetricsF(font)
         w = fm.horizontalAdvance(self._key_text) + 44
         box = QRectF(area.center().x() - w / 2, area.top() + 14, w, 58)
@@ -2393,6 +2480,8 @@ class Canvas(QWidget):
         return self._ring(pos, r)
 
     def _left_button_down(self) -> bool:
+        if IS_MAC:
+            return platform_mac.left_button_down()
         if IS_WIN:
             try:
                 import ctypes
@@ -2588,9 +2677,9 @@ class Canvas(QWidget):
         # pixelate region drawn under it would sample the dock itself.
         overlay = self.window()
         with _ChromeHidden(overlay):
-            pix = QApplication.primaryScreen().grabWindow(
-                0, r.x(), r.y(), max(r.width(), 1), max(r.height(), 1)
-            )   # grabWindow with explicit coords works across the virtual desktop
+            pix = grab_desktop(r.x(), r.y(), max(r.width(), 1), max(r.height(), 1))
+        if pix.isNull():
+            _show_screen_error(overlay)
         return pix
 
     # ── painting ───────────────────────────────────────────────────────────
@@ -2600,7 +2689,9 @@ class Canvas(QWidget):
         p.setCompositionMode(CM.CompositionMode_Clear)
         p.fillRect(area, Qt.GlobalColor.transparent)
         p.setCompositionMode(CM.CompositionMode_SourceOver)
-        if IS_WIN:
+        if IS_WIN or IS_MAC:
+            # Fully transparent pixels let clicks through on both: macOS hit-
+            # tests by alpha too.
             p.fillRect(area, QColor(0, 0, 0, 1))
         if self._paint_zoom(p):         # the still already has the marks
             self._paint_effects(p)
@@ -2803,15 +2894,43 @@ class _ChromeHidden:
                               if w.isVisible()]
 
     def __enter__(self):
+        if IS_MAC:
+            return self     # the Mac grab leaves the app's windows out by itself
         for w in self._windows:
             w.setWindowOpacity(0.0)
         QApplication.processEvents()
         return self
 
     def __exit__(self, *_):
+        if IS_MAC:
+            return False
         for w in self._windows:
             w.setWindowOpacity(1.0)
         return False
+
+
+def _show_screen_error(owner=None):
+    """A grab came back empty. On a Mac that is almost always the Screen
+    Recording permission — say so, with the way to System Settings."""
+    message = screen_read_error()
+    if IS_MAC and "Screen & System Audio Recording" in message:
+        _permission_notice("screen", message, owner)
+        return
+    toast = getattr(owner, "toast", None)
+    if toast is not None:
+        toast.show_message(message, anchor=getattr(owner, "toolbar", None))
+
+
+def _permission_notice(kind: str, message: str, owner=None):
+    """Explain a missing macOS permission, with a button to its settings."""
+    if not IS_MAC:
+        return
+    if kind == "screen":
+        # The answer is cached per process: a fresh helper picks up a change.
+        mac_helper.helper().stop(timeout=2)
+    NoticeDialog("Permission needed", message, owner,
+                 link=("Open System Settings",
+                       platform_mac.SETTINGS_PANES.get(kind, ""))).exec()
 
 
 # ── Screenshot result bar ─────────────────────────────────────────────────────
@@ -2824,7 +2943,9 @@ def screenshot_dir(settings=None) -> str:
     from PySide6.QtCore import QStandardPaths
     pictures = QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.PicturesLocation) or os.path.expanduser("~")
-    folder = os.path.join(pictures, "Screenshots")
+    # On a Mac, Pictures inside the sandbox container is a link to the real
+    # one (assets.pictures.read-write); a folder of our own keeps it tidy.
+    folder = os.path.join(pictures, "Screen Annotator Pro" if IS_MAC else "Screenshots")
     try:
         os.makedirs(folder, exist_ok=True)
     except OSError:
@@ -2992,6 +3113,8 @@ def open_store_review(owner: QWidget | None = None) -> bool:
                 return True
         except Exception:
             pass
+    if IS_MAC and platform_mac.request_store_rating():
+        return True
     if IS_WIN and QDesktopServices.openUrl(QUrl(STORE_REVIEW_URI)):
         return True
     return QDesktopServices.openUrl(QUrl(STORE_WEB_URL))
@@ -3041,6 +3164,16 @@ class UsageClock(QObject):
 
 def maybe_ask_for_review(settings: SettingsManager, overlay):
     """Ask for a Store review — but only if this is a fair moment to ask."""
+    if IS_MAC:
+        # App Store rules: only Apple's own prompt, never one of ours in front
+        # of it — and macOS decides whether it shows at all.
+        if platform_mac.is_packaged() and review_due(settings) \
+                and not overlay.recording.active:
+            platform_mac.request_store_rating()
+            settings.set("review_state", "later")
+            settings.set("review_after", time.time() + 120 * 86400)
+            settings.save()
+        return
     if not IS_WIN:
         return                                    # no Store to review on
     if not review_due(settings):
@@ -3350,12 +3483,13 @@ class WelcomeTips(QWidget):
              "a one-letter key — P pen, A arrow, T text."),
             ("Keep working — the marks stay",
              f"Press Esc (or {toggle} again): your marks stay on screen and "
-             "your mouse goes back to the app underneath. Ctrl+Z undoes "
+             f"your mouse goes back to the app underneath. {MOD}Z undoes "
              "anything, even Clear all."),
             ("Capture and record",
              f"Capture ({shot}) takes a screenshot of an area with your marks; "
              f"Record ({rec}) makes an MP4 with them. Everything else is in "
-             "Settings."),
+             "Settings." + (" The app lives in the menu bar — the pen icon."
+                            if IS_MAC else "")),
         ]
         self._page = 0
         lo = QVBoxLayout(self)
@@ -3442,6 +3576,12 @@ def maybe_show_welcome(overlay) -> "WelcomeTips | None":
     return tips
 
 
+def _picker_area() -> QRect:
+    """Where a full-screen picker goes: over every monitor — or, on a Mac,
+    where one window can't span displays, over the one under the cursor."""
+    return screen_under_cursor() if IS_MAC else virtual_desktop_rect()
+
+
 class RegionSelector(QWidget):
     """Full-desktop dimmer: drag out the rectangle to record.
 
@@ -3454,6 +3594,8 @@ class RegionSelector(QWidget):
 
     RECORD_HINT = "Drag the area you want to record   ·   Esc to cancel"
     SHOT_HINT = ("Drag an area to capture   ·   click for this whole screen"
+                 "   ·   Esc to cancel") if IS_MAC else \
+                ("Drag an area to capture   ·   click for this whole screen"
                  "   ·   Enter for all screens   ·   Esc to cancel")
 
     def __init__(self, hint: str = RECORD_HINT, click_for_screen: bool = False):
@@ -3465,8 +3607,9 @@ class RegionSelector(QWidget):
                          WType.Tool)
         self.setAttribute(WAtt.WA_TranslucentBackground)
         self.setCursor(_cross_cursor())
-        self._origin = virtual_desktop_rect().topLeft()
-        self.setGeometry(virtual_desktop_rect())
+        area = _picker_area()
+        self._origin = area.topLeft()
+        self.setGeometry(area)
         self._start = None
         self._cur   = None
         self._done  = False
@@ -3508,7 +3651,7 @@ class RegionSelector(QWidget):
         if e.key() == Key.Key_Escape:
             self._finish(None)
         elif self._click_for_screen and e.key() in (Key.Key_Return, Key.Key_Enter):
-            self._finish(virtual_desktop_rect())
+            self._finish(QRect(self.geometry()) if IS_MAC else virtual_desktop_rect())
 
     def _finish(self, rect):
         if self._done:
@@ -3553,7 +3696,8 @@ class RegionSelector(QWidget):
         f2.setBold(True)
         p.setFont(f2)
         fm = QFontMetrics(f2)
-        scr = QApplication.primaryScreen().availableGeometry()
+        scr = ((self.screen() if IS_MAC else None)
+               or QApplication.primaryScreen()).availableGeometry()
         cx  = scr.center().x() - self._origin.x()
         box = QRect(cx - fm.horizontalAdvance(hint) // 2 - 18,
                     scr.y() - self._origin.y() + 48,
@@ -3837,7 +3981,7 @@ class RecordingBar(QWidget):
             [("Delete",         self._delete,   False),
              None,
              ("Copy",           self._copy,     False),
-             ("Show in folder", self._reveal,   False),
+             ("Show in Finder" if IS_MAC else "Show in folder", self._reveal,   False),
              ("Save as…",       self._save_as,  False),
              ("Close",          self.close,     False)],
         ):
@@ -4116,7 +4260,7 @@ class ExportDialog(QDialog):
         self._bar.setValue(100)
         self._status.setText(f"Saved  {os.path.basename(path)}   ·   {size}")
         self._cancel_btn.setText("Close")
-        self._go_btn.setText("Show in folder")
+        self._go_btn.setText("Show in Finder" if IS_MAC else "Show in folder")
         self._go_btn.setEnabled(True)
         try:
             self._go_btn.clicked.disconnect()
@@ -4173,7 +4317,7 @@ class WindowPicker(QWidget):
         self.setAttribute(WAtt.WA_TranslucentBackground)
         self.setMouseTracking(True)
         self.setCursor(Cursor.PointingHandCursor)
-        desk = virtual_desktop_rect()
+        desk = _picker_area()
         self._origin = desk.topLeft()
         self.setGeometry(desk)
         # Only the part on screen: a window hanging off an edge can't be filmed.
@@ -4257,7 +4401,8 @@ class WindowPicker(QWidget):
         f2.setBold(True)
         p.setFont(f2)
         fm = QFontMetrics(f2)
-        scr = QApplication.primaryScreen().geometry()
+        scr = ((self.screen() if IS_MAC else None)
+               or QApplication.primaryScreen()).geometry()
         w = fm.horizontalAdvance(self.HINT) + 32
         hint = QRect(scr.center().x() - w // 2 - self._origin.x(),
                      scr.top() + 40 - self._origin.y(), w, 36)
@@ -4531,7 +4676,7 @@ class TrimDialog(QDialog):
         self._bar.setValue(100)
         self._status.setText(f"Saved  {os.path.basename(path)}   ·   {size}")
         self._cancel_btn.setText("Close")
-        self._go_btn.setText("Show in folder")
+        self._go_btn.setText("Show in Finder" if IS_MAC else "Show in folder")
         self._go_btn.setEnabled(True)
         self._go_btn.clicked.disconnect()
         self._go_btn.clicked.connect(self._reveal)
@@ -4583,6 +4728,8 @@ class WebcamBubble(QWidget):
                          WType.WindowStaysOnTopHint | WType.Tool)
         self.setAttribute(WAtt.WA_TranslucentBackground)
         self.setAttribute(WAtt.WA_ShowWithoutActivating)
+        # The Mac recorder keeps the window with this title in the video.
+        self.setWindowTitle(platform_mac.CAMERA_TITLE)
         self._settings, self._command = settings, command
         self._img: QImage | None = None
         self._drag: QPoint | None = None
@@ -4766,7 +4913,7 @@ class Countdown(QWidget):
         p.setPen(PS.NoPen)
         p.setBrush(QColor(20, 20, 22, 205))
         p.drawEllipse(r)
-        f = QFont("Segoe UI", 10, QFont.Weight.Bold)
+        f = QFont(UI_FONT, 10, QFont.Weight.Bold)
         f.setPixelSize(96)
         p.setFont(f)
         p.setPen(QColor("#FFFFFF"))
@@ -4815,7 +4962,17 @@ class RecordingController(QObject):
         self._video_started = 0.0
         self._mixer: MediaConverter | None = None
         self._picker: QWidget | None = None
-        self.recorder = self._cpu
+        # On a Mac: ScreenCaptureKit and the Mac's own encoder, in sap-helper.
+        self._mac = MacRecorder(self)
+        for sig, slot in ((self._mac.started, self._on_started),
+                          (self._mac.tick, self._on_tick),
+                          (self._mac.finishing, self._on_finishing),
+                          (self._mac.finished, self._on_finished),
+                          (self._mac.failed, self._on_failed)):
+            sig.connect(slot)
+        self._mac.permission_missing.connect(self._note_permission)
+        self._permission: tuple | None = None
+        self.recorder = self._mac if IS_MAC else self._cpu
 
     # ── state ─────────────────────────────────────────────────────────────────
     @property
@@ -4850,7 +5007,14 @@ class RecordingController(QObject):
     def start(self):
         if self.active:
             return
-        if not find_ffmpeg():
+        if IS_MAC:
+            if not mac_helper.available():
+                NoticeDialog("Recording isn't available",
+                             "This copy of Screen Annotator Pro is missing the part "
+                             "that captures the screen. Reinstall it from the App "
+                             "Store.", self.overlay).exec()
+                return
+        elif not find_ffmpeg():
             NoticeDialog("Recording needs ffmpeg", FFMPEG_HELP, self.overlay,
                          link=("Download ffmpeg",
                                "https://ffmpeg.org/download.html")).exec()
@@ -4878,7 +5042,8 @@ class RecordingController(QObject):
                 lambda r: self._count_in(cfg, r) if r else None)
             self._picker.choose()
             return
-        region = screen_under_cursor() if cfg.area == "screen" else None
+        region = screen_under_cursor() if cfg.area == "screen" \
+            or (IS_MAC and cfg.area == "all") else None
         self._count_in(cfg, region)
 
     def _count_in(self, cfg: RecordConfig, region):
@@ -4900,6 +5065,9 @@ class RecordingController(QObject):
         # dock was landing in recordings anyway. Rather than trust it, the
         # dock always gets moved or hidden before the first frame is grabbed,
         # the same way every other platform already has to.
+        if IS_MAC:
+            self._begin_on_mac(cfg, region)
+            return
         rect = region if region and region.isValid() else virtual_desktop_rect()
         self._clear_chrome(rect)
         self.overlay.pin_on_screen(True)
@@ -4920,6 +5088,30 @@ class RecordingController(QObject):
             return
         self._duration = 0.0
         self.state_changed.emit(True)
+
+    def _begin_on_mac(self, cfg: RecordConfig, region):
+        """ScreenCaptureKit records the screen as it is, drawing layer and
+        webcam bubble included, every other window of the app left out — so
+        the dock stays where it is, live."""
+        rect = region if region and region.isValid() else screen_under_cursor()
+        # Nothing to move or hide: the helper leaves the dock out of the video.
+        self._dock_excluded, self._dock_excluded_windows = True, []
+        self.overlay.pin_on_screen(True)
+        self.recorder = self._mac
+        self._permission = None
+        ok = self._mac.start(cfg, rect,
+                             system_audio=bool(self._settings.get("rec_sys_audio")),
+                             keep_titles=(platform_mac.OVERLAY_TITLE,
+                                          platform_mac.CAMERA_TITLE))
+        if not ok:
+            self._teardown_hud()
+            self._restore_chrome()
+            return
+        self._duration = 0.0
+        self.state_changed.emit(True)
+
+    def _note_permission(self, kind: str, message: str):
+        self._permission = (kind, message)
 
     def gpu_eligible(self) -> bool:
         return (bool(self._settings.get("rec_hardware")) and not self._gpu_broken
@@ -5025,6 +5217,8 @@ class RecordingController(QObject):
     def _on_started(self, path: str):
         self._video_started = time.monotonic()
         self._sys_audio = None
+        if IS_MAC:
+            return                  # sap-helper records the Mac's sound itself
         if not (self._settings.get("rec_sys_audio") and system_audio_available()):
             return
         cap = self._make_sys_audio(path)
@@ -5107,7 +5301,11 @@ class RecordingController(QObject):
         self._teardown_hud()
         self._restore_chrome()
         self.state_changed.emit(False)
-        NoticeDialog("Recording stopped", message, self.overlay).exec()
+        permission, self._permission = self._permission, None
+        if IS_MAC and permission:
+            _permission_notice(permission[0], message, self.overlay)
+        else:
+            NoticeDialog("Recording stopped", message, self.overlay).exec()
         if self._quit_when_done:
             QApplication.quit()
 
@@ -5234,7 +5432,7 @@ DLG_TINT       = _DLG_THEMES["light"]["tint"]
 DLG_ACCENT     = _DLG_THEMES["light"]["accent"]
 DLG_ACCENT_600 = _DLG_THEMES["light"]["accent_600"]
 DLG_MUTED      = _DLG_THEMES["light"]["muted"]
-DLG_FONT       = "Segoe UI Variable"
+DLG_FONT       = ".AppleSystemUIFont" if IS_MAC else "Segoe UI Variable"
 
 
 def _apply_dlg_theme(name: str):
@@ -5693,6 +5891,154 @@ class HelpDialog(QDialog):
         ]),
     ]
 
+    # The same guide for the Mac: ⌘ for Ctrl, the menu bar for the tray,
+    # System Settings for Windows Settings, and the Mac's own recorder.
+    GUIDE_MAC = [
+        ("Start", [
+            ("Two modes: drawing and click-through",
+             "Drawing ON: the mouse draws. Drawing OFF (click-through): your marks stay "
+             "on screen and clicks go to the app underneath, so you can keep working. "
+             "Switch with the mode cell on the dock or ⌃⇧A. Esc always drops into "
+             "click-through."),
+            ("Show or hide everything",
+             "⌃⇧H puts the drawing layer and the dock away and brings them back. The "
+             "pen icon in the menu bar has the same, plus Settings, this Guide and Quit."),
+            ("The dock",
+             "Top row: every tool, always in the same place. Second row: only the "
+             "options the tool in your hand uses. Drag the dotted grip to move the "
+             "dock · double-click it (or press ⌄) to shrink it to one icon · click the "
+             "icon to bring it back. Its size is in Settings → General."),
+            ("Undo anything",
+             "⌘Z undoes drawing, moving, restyling, deleting and even Clear all. "
+             "⇧⌘Z redoes. C clears everything (⌘Z brings it back)."),
+            ("Several displays",
+             "You draw on the display the pointer is on when you turn drawing on. Marks "
+             "on the other displays stay where you put them and come back when you draw "
+             "there again."),
+            ("Hover hints",
+             "Hover any button to see what it does and its key. Turn them off in "
+             "Settings → General."),
+        ]),
+        ("Draw", [
+            ("Pen  P", "Freehand. With a pen tablet, lines follow the pressure."),
+            ("Line  L · Arrow  A", "Drag. Hold ⇧ to snap to 45°. Arrow: HEADS One / "
+             "Both. To curve an arrow, select it and drag its middle handle."),
+            ("Rectangle  R · Circle  O", "Drag. ⇧ gives a perfect square or circle. "
+             "FILL: Off (outline), Tint (light wash inside) or Solid."),
+            ("Ruler  U", "Drag to measure in points — the unit designers and CSS use. "
+             "⇧ snaps to 45°."),
+            ("Text  T", "Click where the text goes and type. Return finishes, ⇧Return "
+             "adds a line, Esc cancels. BOX: Off, Box (a plate behind it) or Bubble (a "
+             "speech bubble — drag its tail with Select). Click a label to edit it."),
+            ("Callout  K · Steps  S", "Click to place a numbered marker; they count up by "
+             "themselves. SIZE sets how big."),
+            ("Stamp  G", "Click to place ✓ ✗ ! ? or ★ — pick which on the dock."),
+            ("Highlight  H", "Drag over text for a see-through marker band."),
+            ("Laser pointer  I", "A glowing red dot that leaves no marks."),
+            ("Eraser  E", "Shapes: touch a mark to remove it. Pixels: rub out part of one."),
+            ("Colour, stroke, opacity", "On the dock's second row for each tool. Tools "
+             "without an opacity slider (callouts, steps, stamps, ruler) are always solid."),
+            ("Fading ink", "FADE: On makes new marks disappear by themselves after a few "
+             "seconds — great for pointing things out. Redactions never fade."),
+        ]),
+        ("Edit", [
+            ("Select a mark  V", "Click a mark to select it · drag to move it · drag its "
+             "white handles to reshape it (an arrow's ends and middle, a box's corners, a "
+             "bubble's tail)."),
+            ("Several at once", "Drag across empty space to frame marks, or ⇧-click to "
+             "add and remove. ⌘A selects everything."),
+            ("Change the style", "With marks selected, the dock shows their colour, stroke, "
+             "opacity, fill, heads or stamp — change them and the marks change."),
+            ("Copy, paste, duplicate", "⌘C, ⌘V, ⌘D. Delete (⌫) removes. The arrow keys "
+             "nudge by 1 pt (⇧: 10 pt)."),
+            ("Save and open your marks", "⌘S saves everything on screen to a .samarks "
+             "file; ⌘O opens one on top of what's there (one ⌘Z takes it away). Also in "
+             "the menu bar menu."),
+        ]),
+        ("Present", [
+            ("Whiteboard  W", "A clean board over the display you're on — white or dark, "
+             "chosen in Settings → General. Page Down/Page Up (fn↓/fn↑) flip pages, each "
+             "with its own undo. W or Esc leaves, and your desktop marks come back."),
+            ("Spotlight  F", "Dims everything except around the pointer. Scrolling sizes it."),
+            ("Pointer halo · Show clicks · Show pressed shortcuts",
+             "In the dock's Presenter menu. They work in click-through and appear in "
+             "recordings. Pressed shortcuts shows combinations like ⌘S and keys like "
+             "Return — never normal typing, so passwords stay private. Outside this app "
+             "it needs Input Monitoring: System Settings → Privacy & Security."),
+            ("Magnifier  M", "A round loupe beside the pointer. Scrolling zooms 2×–16×; "
+             "Esc, M or a right-click closes it."),
+            ("Webcam bubble", "Presenter menu → Webcam bubble: your camera in a circle on "
+             "top of everything, also in recordings. Drag it, size it by scrolling, "
+             "right-click (or ⌃-click) for mirror / rounded square / close. Pick the "
+             "camera in Settings → Recording."),
+            ("Hold a key to draw", "Settings → Shortcuts → Hold a key to draw: hold Right "
+             "⌘ (or Right ⌥, Right ⇧) to draw, let go and you're back in your app."),
+        ]),
+        ("Private", [
+            ("Blur  Z · Pixelate  X · Black box  D", "Drag over anything to hide it before "
+             "it lands in a screenshot, a meeting or a recording."),
+            ("Find private info  B", "Press B (or Find private info on those tools): the "
+             "display under the pointer is read and every email address, phone number, "
+             "card number, IBAN, API key or token and anything after “Password:”/“PIN:” "
+             "is hidden at once — with the tool's style (blur unless pixelate or black "
+             "box is chosen). They're ordinary marks: move them, or ⌘Z to undo. The text "
+             "is read on your Mac by macOS itself — nothing leaves it — and only what's "
+             "on screen at that moment: check before you share."),
+        ]),
+        ("Capture", [
+            ("Screenshot  ⌃⇧S", "Drag an area · click for the whole display. Your marks "
+             "are in it, the dock isn't. Then Copy or Save PNG (starts in Pictures → "
+             "Screen Annotator Pro)."),
+            ("Snip & Read  J  or  ⌃⇧T", "Drag over text you can't select — a video, "
+             "an image, a shared screen — and get it back as text to copy, or open it in "
+             "Google Translate. Uses the text recognition built into macOS, on your Mac."),
+        ]),
+        ("Record", [
+            ("Start and stop  ⌃⇧R", "Or the Record cell on the dock (it turns red and "
+             "counts up) or the menu bar. Press again to stop. A 3-2-1 countdown comes "
+             "first — Record again cancels it; turn it off in Settings → Recording."),
+            ("What gets recorded", "Settings → Recording: the display in use, an area you "
+             "drag, or a window you click (it comes to the front). Your marks and the "
+             "webcam bubble are in the video; the dock and the app's panels never are, "
+             "so the dock stays where it is."),
+            ("Sound", "Record the microphone and/or Record the Mac's sound (what plays "
+             "through your speakers) — both together are mixed."),
+            ("Pause", "The Pause button on the recording panel. Paused time isn't in the video."),
+            ("Recording saved", "Play · Make GIF · Trim… (drag the start and end on a "
+             "timeline, saved as a copy) · Export… (WebM or a smaller MP4) · Copy (paste the "
+             "video into Messages, Slack, Mail…) · Show in Finder · Save as… · Delete (to "
+             "the Trash)."),
+            ("Where files go", "Movies → Screen Annotator Pro, as annotation_DATE_TIME.mp4. "
+             "Change it in Settings → Recording."),
+            ("The first time", "macOS asks to allow Screen & System Audio Recording for "
+             "Screen Annotator Pro. Allow it in System Settings → Privacy & Security, then "
+             "quit and reopen the app."),
+        ]),
+        ("Settings", [
+            ("General", "Open at login · dock size · hover hints · show pressed "
+             "shortcuts · whiteboard style · light or dark."),
+            ("Shortcuts", "Click a box and press a new combination (⌃, ⌥ or ⌘ plus a "
+             "key, or an F-key). A red note means another app already uses it. Hold a key "
+             "to draw is here too."),
+            ("Recording", "Area, frame rate, quality, pointer, microphone, the Mac's "
+             "sound, countdown, camera, folder."),
+        ]),
+        ("FAQ", [
+            ("A shortcut does nothing", "Another app owns that combination — Settings → "
+             "Shortcuts shows it in red. Pick another one."),
+            ("Screenshots or recordings are empty", "Allow Screen Annotator Pro in System "
+             "Settings → Privacy & Security → Screen & System Audio Recording, then quit "
+             "and reopen it."),
+            ("My recording has no sound", "Turn on Record the microphone / the Mac's sound "
+             "in Settings → Recording, and allow the microphone in System Settings → "
+             "Privacy & Security → Microphone."),
+            ("Where is the app?", "It lives in the menu bar (the pen icon), not in the "
+             "Dock. Open it again from Launchpad or Applications to bring it back."),
+            ("It doesn't open at login", "Check System Settings → General → Login Items — "
+             "Screen Annotator Pro has to be allowed there."),
+        ]),
+    ]
+
     def __init__(self, settings: "SettingsManager | None" = None, parent=None):
         super().__init__(parent,
                          WType.FramelessWindowHint | WType.WindowStaysOnTopHint)
@@ -5706,7 +6052,7 @@ class HelpDialog(QDialog):
 
     def _topics(self) -> list:
         topics = []
-        for topic, rows in self.GUIDE:
+        for topic, rows in (self.GUIDE_MAC if IS_MAC else self.GUIDE):
             rows = [r for r in rows if "Snip & Read" not in r[0] or ocr_available()]
             topics.append((topic, rows))
         topics.insert(len(topics) - 2, ("Shortcuts", self._shortcuts()))
@@ -5721,6 +6067,23 @@ class HelpDialog(QDialog):
                     continue
                 rows.append((shortcut_label(self._settings, key),
                              f"{label} — works everywhere; change it in Settings"))
+        if IS_MAC:
+            return rows + [
+                ("⌘? · F1", "This guide"),
+                ("⌘, · ⌘Q", "Settings · quit"),
+                ("⌘Z · ⇧⌘Z", "Undo · redo"),
+                ("C", "Clear all (⌘Z brings it back)"),
+                ("Esc", "Click-through: the marks stay, clicks go to the app underneath"),
+                ("B", "Find and hide private info on this display"),
+                ("W · F · M", "Whiteboard · spotlight · magnifier"),
+                ("⌘S · ⌘O", "Save the marks · open saved marks"),
+                ("⌘C / V / D · ⌘A", "Copy / paste / duplicate · select all"),
+                ("⌫ · arrow keys", "Remove the selection · nudge it (⇧: 10 pt)"),
+                ("V P L A R O U T K S G H E I Z X D J",
+                 "Tools: select, pen, line, arrow, rectangle, circle, ruler, text, "
+                 "callout, steps, stamp, highlight, eraser, laser, blur, pixelate, "
+                 "black box, Snip & Read"),
+            ]
         rows += [
             ("F1", "This guide"),
             ("Ctrl + Z · Ctrl + Y", "Undo · redo"),
@@ -5873,7 +6236,7 @@ class HelpDialog(QDialog):
             k.setFixedWidth(200)
             k.setWordWrap(True)
             k.setStyleSheet(f"color:{DLG_INK};font-size:11px;background:{DLG_SURFACE};"
-                            "padding:2px 6px;font-family:Consolas,monospace;")
+                            "padding:2px 6px;font-family:Menlo,Consolas,monospace;")
             d = QLabel(body)
             d.setWordWrap(True)
             d.setStyleSheet(f"color:{DLG_MUTED};font-size:11px;")
@@ -6080,7 +6443,10 @@ class SettingsDialog(QDialog):
         if not self._hotkey_mgr.available:
             note = QLabel("Global shortcuts aren't available on this desktop "
                           "(Wayland). They still work while the overlay has "
-                          "the keyboard, and the tray icon does the rest.")
+                          "the keyboard, and the tray icon does the rest."
+                          if not IS_MAC else
+                          "Global shortcuts couldn't be set up. The menu bar "
+                          "icon still does everything.")
             note.setWordWrap(True)
             note.setStyleSheet(f"color:{DLG_MUTED};font-size:10px;")
             lo.addWidget(note)
@@ -6109,14 +6475,23 @@ class SettingsDialog(QDialog):
         hold_lbl.setStyleSheet(f"color:{DLG_INK};background:transparent;"
                                f"font-size:12px;font-family:'{DLG_FONT}';")
         self._hold_keys = ["off", "rctrl", "rshift"]
+        hold_names = ["Off", "Right Ctrl", "Right Shift"]
+        if IS_MAC:
+            self._hold_keys = ["off", "rcmd", "ropt", "rshift", "rctrl"]
+            hold_names = ["Off", "Right ⌘", "Right ⌥", "Right ⇧", "Right ⌃"]
         self._hold_box = QComboBox()
-        self._hold_box.addItems(["Off", "Right Ctrl", "Right Shift"])
+        self._hold_box.addItems(hold_names)
         cur = self._settings.get("hold_to_draw")
         self._hold_box.setCurrentIndex(self._hold_keys.index(cur)
                                        if cur in self._hold_keys else 0)
         self._hold_box.setFixedHeight(30)
         self._hold_box.setStyleSheet(_dlg_combo_style())
-        self._hold_box.setEnabled(IS_WIN)
+        self._hold_box.setEnabled(IS_WIN or IS_MAC)
+        if IS_MAC:
+            self._hold_box.setToolTip(
+                "Works while another app is in front once Screen Annotator Pro "
+                "may read the keyboard: System Settings → Privacy & Security → "
+                "Input Monitoring.")
         hold.addWidget(hold_lbl)
         hold.addWidget(self._hold_box)
         hold.addStretch()
@@ -6131,14 +6506,15 @@ class SettingsDialog(QDialog):
         lo.setSpacing(10)
 
         # ── Boot ───────────────────────────────────────────────────────────────
-        self._boot_status = platform_win.startup_status()
-        self._boot_cb = QCheckBox("Start with Windows, hidden in the tray")
+        self._boot_status = platform_os.startup_status()
+        self._boot_cb = QCheckBox("Open at login, in the menu bar" if IS_MAC else
+                                  "Start with Windows, hidden in the tray")
         self._boot_cb.setChecked(self._boot_status == "on")
         self._boot_cb.setEnabled(self._boot_status in ("on", "off"))
         self._boot_cb.setStyleSheet(_dlg_checkbox_style())
         lo.addWidget(self._boot_cb)
         if self._boot_status == "blocked":
-            why = QLabel(platform_win.BLOCKED_MESSAGE)
+            why = QLabel(platform_os.BLOCKED_MESSAGE)
             why.setWordWrap(True)
             why.setStyleSheet(f"color:{DLG_MUTED};font-size:10px;")
             lo.addWidget(why)
@@ -6164,9 +6540,13 @@ class SettingsDialog(QDialog):
         lo.addWidget(self._hints_cb)
         self._keys_cb = QCheckBox("Show pressed shortcuts on screen")
         self._keys_cb.setChecked(bool(self._settings.get("fx_keys")))
-        self._keys_cb.setEnabled(IS_WIN)
+        self._keys_cb.setEnabled(IS_WIN or IS_MAC)
         self._keys_cb.setStyleSheet(_dlg_checkbox_style())
         self._keys_cb.setToolTip(
+            "Shows shortcuts like ⌘S and keys like Return or the arrows, big, "
+            "at the bottom of the screen — and in recordings. Ordinary typing "
+            "is never shown, so passwords stay private. Needs Input "
+            "Monitoring in System Settings → Privacy & Security." if IS_MAC else
             "Shows shortcuts like Ctrl+S and keys like Enter or the arrows, "
             "big, at the bottom of the screen — and in recordings. Ordinary "
             "typing is never shown, so passwords stay private.")
@@ -6225,10 +6605,16 @@ class SettingsDialog(QDialog):
 
         self._area_keys = ["all", "screen", "region", "window"]
         area_labels = ["All monitors", "Monitor in use", "Pick an area", "Pick a window"]
+        if IS_MAC:          # one display per capture on a Mac
+            self._area_keys = ["screen", "region", "window"]
+            area_labels = ["Display in use", "Pick an area", "Pick a window"]
         area_now = area_labels[self._area_keys.index(g("rec_area"))
                                if g("rec_area") in self._area_keys else 0]
         self._rec_area = combo(area_labels, area_now)
         self._rec_area.setToolTip(
+            "“Display in use” records whichever display the pointer is on when "
+            "you hit Record. “Pick a window” brings the window you click to "
+            "the front and records its area." if IS_MAC else
             "“Monitor in use” records whichever screen the cursor is on when "
             "you hit Record. “Pick a window” brings the window you click to "
             "the front and records its area.")
@@ -6253,7 +6639,7 @@ class SettingsDialog(QDialog):
 
         opts = QHBoxLayout()
         opts.setSpacing(16)
-        self._rec_cursor_cb = QCheckBox("Show the cursor")
+        self._rec_cursor_cb = QCheckBox("Show the pointer" if IS_MAC else "Show the cursor")
         self._rec_cursor_cb.setChecked(bool(g("rec_cursor")))
         self._rec_audio_cb = QCheckBox("Record the microphone")
         self._rec_audio_cb.setChecked(bool(g("rec_audio")))
@@ -6268,7 +6654,8 @@ class SettingsDialog(QDialog):
         # Device picking is only offered where ffmpeg can enumerate inputs;
         # elsewhere the system default input is the one sane answer.
         self._rec_dev = None
-        devices = list_audio_devices()
+        devices = [m["name"] for m in mac_helper.microphones()] \
+            if IS_MAC and mac_helper.available() else list_audio_devices()
         if devices:
             self._rec_dev = combo(devices, g("rec_audio_dev") or devices[0])
             self._rec_dev.setEnabled(self._rec_audio_cb.isChecked())
@@ -6277,9 +6664,10 @@ class SettingsDialog(QDialog):
 
         more = QHBoxLayout()
         more.setSpacing(16)
-        self._rec_sys_cb = QCheckBox("Record the PC's sound")
+        self._rec_sys_cb = QCheckBox("Record the Mac's sound" if IS_MAC
+                                     else "Record the PC's sound")
         self._rec_sys_cb.setChecked(bool(g("rec_sys_audio")))
-        self._rec_sys_cb.setEnabled(system_audio_available())
+        self._rec_sys_cb.setEnabled(IS_MAC or system_audio_available())
         self._rec_sys_cb.setStyleSheet(_dlg_checkbox_style())
         self._rec_sys_cb.setToolTip(
             "Whatever plays through your speakers — a video, a call, the app "
@@ -6302,7 +6690,7 @@ class SettingsDialog(QDialog):
         # On by default — see the comment on rec_keep_dock_live in
         # _DEFAULT_SETTINGS.
         self._rec_keep_live_cb = None
-        if can_exclude_from_capture():
+        if can_exclude_from_capture() and not IS_MAC:
             self._rec_keep_live_cb = QCheckBox(
                 "Keep the dock visible while recording")
             self._rec_keep_live_cb.setChecked(bool(g("rec_keep_dock_live")))
@@ -6330,7 +6718,10 @@ class SettingsDialog(QDialog):
                 "can't, recording switches to the normal recorder by itself.")
             lo.addWidget(self._rec_gpu_cb)
 
-        note = QLabel("A screen capture includes every visible window, so "
+        note = QLabel("The dock and the app's panels are never in a "
+                      "recording, so the dock stays where it is. Your marks "
+                      "and the webcam bubble are." if IS_MAC else
+                      "A screen capture includes every visible window, so "
                       "the dock moves out of the recorded area — or hides, "
                       "if you are recording the whole screen — unless the "
                       "option above is on and takes on this machine."
@@ -6362,6 +6753,10 @@ class SettingsDialog(QDialog):
 
         ver = ffmpeg_version()
         found = bool(find_ffmpeg())
+        if IS_MAC:
+            # Recording itself needs no ffmpeg on a Mac — GIF, trim and
+            # export do.
+            ver = ver or ""
         status = QLabel(
             f"ffmpeg  ·  {ver}" if found and ver else
             "ffmpeg  ·  found" if found else
@@ -6384,6 +6779,10 @@ class SettingsDialog(QDialog):
         chosen = QFileDialog.getExistingDirectory(
             self, "Where should recordings go?", self._rec_dir)
         if chosen:
+            if IS_MAC:
+                # The sandbox lets us back into this folder after a restart
+                # only through a bookmark made now, while the user picked it.
+                self._settings.set("rec_dir_bookmark", platform_mac.bookmark_folder(chosen))
             self._rec_dir = chosen
             self._dir_lbl.setText(self._elide_dir(chosen))
             self._dir_lbl.setToolTip(chosen)
@@ -6393,7 +6792,8 @@ class SettingsDialog(QDialog):
         "taken":   "Another app already uses this combination, so it does "
                    "nothing right now. Pick a different one.",
         "invalid": "This key can't be used as a global shortcut.",
-        "failed":  "Windows didn't accept this shortcut. Try a different one.",
+        "failed":  ("macOS" if IS_MAC else "Windows") +
+                   " didn't accept this shortcut. Try a different one.",
     }
 
     def _add_shortcut(self, lo: QVBoxLayout, key: str, hint: str):
@@ -6501,7 +6901,7 @@ class SettingsDialog(QDialog):
         boot_problem = ""
         want_boot = self._boot_cb.isChecked()
         if self._boot_cb.isEnabled() and want_boot != (self._boot_status == "on"):
-            ok, boot_problem = platform_win.set_startup(want_boot)
+            ok, boot_problem = platform_os.set_startup(want_boot)
             if not ok:
                 want_boot = not want_boot
         self._settings.set("start_on_boot", want_boot)
@@ -6518,7 +6918,8 @@ class SettingsDialog(QDialog):
                          "\n\nThose shortcuts won't do anything until you pick "
                          "different ones in Settings.", overlay).exec()
         if boot_problem:
-            NoticeDialog("Start with Windows", boot_problem, overlay).exec()
+            NoticeDialog("Open at login" if IS_MAC else "Start with Windows",
+                         boot_problem, overlay).exec()
 
     def _set_theme(self, name: str):
         if name == self._settings.get("theme"):
@@ -6794,7 +7195,7 @@ class OcrResultDialog(QDialog):
         lang_row.addWidget(go_btn)
         lo.addLayout(lang_row)
 
-        note = QLabel("Reading happens on this PC. Translating opens your "
+        note = QLabel(("Reading happens on this Mac. " if IS_MAC else "Reading happens on this PC. ") + "Translating opens your "
                       "browser and sends the text to Google.")
         note.setWordWrap(True)
         note.setStyleSheet(f"color:{DLG_MUTED};font-size:10px;")
@@ -7094,7 +7495,8 @@ class Toolbar(QWidget):
         pause_btn = QPushButton("  ⏸   Pause")
         pause_btn.setFixedHeight(32)
         pause_btn.setCursor(Cursor.PointingHandCursor)
-        pause_btn.setToolTip("Hide overlay — resume from system tray or Ctrl+Shift+A")
+        pause_btn.setToolTip("Hide overlay — resume from the menu bar" if IS_MAC else
+                             "Hide overlay — resume from system tray or Ctrl+Shift+A")
         pause_btn.setStyleSheet(
             "QPushButton{color:#0A84FF;background:rgba(10,132,255,0.1);"
             "border:1px solid rgba(10,132,255,0.3);border-radius:8px;"
@@ -7256,6 +7658,12 @@ class AnnotationOverlay(QWidget):
                          WType.Tool)
         self.setAttribute(WAtt.WA_TranslucentBackground)
         self.setAttribute(WAtt.WA_NoSystemBackground)
+        # The recorder keeps the window with this title in the video (the
+        # marks), and the level filter puts it under the dock.
+        self.setWindowTitle(platform_mac.OVERLAY_TITLE)
+        self.setProperty("sap_overlay", True)
+        self._mac_screen = None       # the display the layer is on (Mac)
+        self._prev_app = 0            # who had the keyboard before drawing (Mac)
 
         self.settings = settings_mgr
         self._hotkeys = hotkey_mgr
@@ -7313,7 +7721,7 @@ class AnnotationOverlay(QWidget):
 
         # Started at sign-in (Run key --minimized, or the Store package's
         # startup task): stay in the tray until asked.
-        if not platform_win.launched_at_startup():
+        if not platform_os.launched_at_startup():
             self._wanted = True
             # The dock is its own window now, so it has to be shown explicitly
             # — and it honours the collapsed-to-a-puck state while doing it.
@@ -7384,6 +7792,8 @@ class AnnotationOverlay(QWidget):
         self.toolbar.set_mode(on)
         if not on:
             self._wanted = True
+            if IS_MAC:
+                self._mac_arm()
             self.sync_window()
             self.raise_()
             self.activateWindow()
@@ -7399,6 +7809,35 @@ class AnnotationOverlay(QWidget):
             self.canvas._eraser_pos = None
             self.canvas.update()
             self.sync_window()
+            if IS_MAC:
+                self._mac_release()
+
+    def _mac_arm(self):
+        """Drawing on a Mac: the layer goes to the display under the cursor
+        (a window can't span displays there) and the app comes to the front,
+        so the tool keys reach it. Who had the keyboard is remembered."""
+        self._follow_cursor_screen()
+        front = platform_mac.frontmost_pid()
+        if front and front != os.getpid():
+            self._prev_app = front
+        platform_mac.activate_app()
+
+    def _mac_release(self):
+        """Click-through on a Mac: give the keyboard back to the app that had
+        it — unless one of our dialogs is open and using it."""
+        prev, self._prev_app = self._prev_app, 0
+        if not prev or not platform_mac.is_active():
+            return
+        if any(w.isVisible() and isinstance(w, QDialog)
+               for w in QApplication.topLevelWidgets()):
+            return
+        platform_mac.activate_pid(prev)
+
+    def _follow_cursor_screen(self):
+        scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+        if scr is not self._mac_screen:
+            self._mac_screen = scr
+            self._fit_to_screens()
 
     @Slot()
     def toggle_passthrough(self):
@@ -7413,7 +7852,21 @@ class AnnotationOverlay(QWidget):
 
     # ── Display configuration helpers ──────────────────────────────────────────
     def _fit_to_screens(self):
-        """Resize the overlay to cover every connected monitor."""
+        """Resize the overlay to cover every connected monitor.
+
+        On a Mac a window can't span displays ("Displays have separate
+        Spaces", on by default), so the window covers one display — the one
+        you last started drawing on — while the canvas inside it still covers
+        all of them. Marks keep their place on the desktop that way; the ones
+        on another display come back when you draw there."""
+        if IS_MAC:
+            scr = self._mac_screen if self._mac_screen in QApplication.screens() else None
+            if scr is None:
+                scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+                self._mac_screen = scr
+            self.setGeometry(scr.geometry())
+            self._place_canvas()
+            return
         from PySide6.QtCore import QRect
         rect = QRect()
         for scr in QApplication.screens():
@@ -7447,6 +7900,22 @@ class AnnotationOverlay(QWidget):
         wrong coordinates.
         """
         super().resizeEvent(e)
+        self._place_canvas()
+
+    def moveEvent(self, e):
+        super().moveEvent(e)
+        if IS_MAC:
+            self._place_canvas()
+
+    def _place_canvas(self):
+        if IS_MAC:
+            # The canvas covers every display and keeps its global position;
+            # the window shows the part on its own display.
+            desk, g = _global_desktop_rect(), self.geometry()
+            if desk.isValid():
+                self.canvas.setGeometry(desk.x() - g.x(), desk.y() - g.y(),
+                                        desk.width(), desk.height())
+                return
         self.canvas.setGeometry(0, 0, self.width(), self.height())
 
     def _on_dpi_change(self, *_):
@@ -7463,7 +7932,7 @@ class AnnotationOverlay(QWidget):
         p.setCompositionMode(CM.CompositionMode_Clear)
         p.fillRect(self.rect(), QColor(0, 0, 0, 0))
         p.setCompositionMode(CM.CompositionMode_SourceOver)
-        if IS_WIN:
+        if IS_WIN or IS_MAC:
             p.fillRect(self.rect(), QColor(0, 0, 0, 1))
         p.end()
 
@@ -7499,14 +7968,16 @@ class AnnotationOverlay(QWidget):
         if getattr(self, "_scan", None) is not None:
             return                                  # already reading
         if not ocr_win.available():
-            self.toast.show_message("Finding private info needs Windows' built-in "
+            self.toast.show_message("Finding private info needs the text "
+                                    "recognition built into macOS." if IS_MAC else
+                                    "Finding private info needs Windows' built-in "
                                     "text recognition.", anchor=self.toolbar)
             return
         scr = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
         g = scr.geometry()
         raw = self._grab_screen(g)
         if raw.isNull():
-            self.toast.show_message("The screen couldn't be read.", anchor=self.toolbar)
+            _show_screen_error(self)
             return
         self._scan = _WordScan(self)
         self._scan.done.connect(lambda lines: self._redact_found(lines, raw, g))
@@ -7516,8 +7987,7 @@ class AnnotationOverlay(QWidget):
     def _grab_screen(self, g: QRect) -> QPixmap:
         """The desktop under `g` (global), marks and dock out of the way."""
         with _ChromeHidden(self):
-            return QApplication.primaryScreen().grabWindow(0, g.x(), g.y(),
-                                                           g.width(), g.height())
+            return grab_desktop(g.x(), g.y(), g.width(), g.height())
 
     def _redact_found(self, lines, raw: QPixmap, g: QRect):
         self._scan = None
@@ -7558,13 +8028,29 @@ class AnnotationOverlay(QWidget):
         self._wanted = True
         cv.add_marks(shapes)
         self.sync_window()
-        self.toast.show_message(f"Hid {redact_finder.summary(found)} — Ctrl+Z brings "
+        self.toast.show_message(f"Hid {redact_finder.summary(found)} — {MOD}Z brings "
                                 "them back", anchor=self.toolbar)
 
     @Slot()
     def toggle_webcam(self):
         if self._webcam is not None:
             self._webcam.close_bubble()
+            return
+        if IS_MAC and mac_helper.available() \
+                and mac_helper.permissions().get("camera") != "granted":
+            # Ask first, in the app's name; ffmpeg can't wait for the answer.
+            asker = _PermissionAsk("camera", self)
+            asker.answered.connect(lambda ok: self._open_webcam() if ok else
+                                   _permission_notice(
+                                       "camera", "Screen Annotator Pro isn't allowed "
+                                       "to use the camera. Turn it on in System "
+                                       "Settings → Privacy & Security → Camera.", self))
+            asker.start()
+            return
+        self._open_webcam()
+
+    def _open_webcam(self):
+        if self._webcam is not None:
             return
         bubble = WebcamBubble(self.settings)
         if not bubble.start():
@@ -7597,7 +8083,7 @@ class AnnotationOverlay(QWidget):
             return
         self.settings.set("marks_dir", str(Path(path).parent))
         self.settings.save()
-        self.toast.show_message(f"Saved {len(shapes)} marks — Ctrl+O opens them again",
+        self.toast.show_message(f"Saved {len(shapes)} marks — {MOD}O opens them again",
                                 anchor=self.toolbar)
 
     @Slot()
@@ -7617,14 +8103,16 @@ class AnnotationOverlay(QWidget):
         self._wanted = True
         self.canvas.add_marks(shapes)
         self.sync_window()
-        self.toast.show_message(f"Opened {len(shapes)} marks — Ctrl+Z takes them away",
+        self.toast.show_message(f"Opened {len(shapes)} marks — {MOD}Z takes them away",
                                 anchor=self.toolbar)
 
     # ── hold a key to draw ────────────────────────────────────────────────────
     HOLD_KEYS = {"rctrl": 0xA3, "rshift": 0xA1}     # VK_RCONTROL, VK_RSHIFT
+    if IS_MAC:          # Mac keyboards have a right ⌘ and ⌥; few have a right ⌃
+        HOLD_KEYS = {k: k for k in ("rcmd", "ropt", "rshift", "rctrl")}
 
     def apply_hold_to_draw(self):
-        if IS_WIN and self.settings.get("hold_to_draw") in self.HOLD_KEYS:
+        if (IS_WIN or IS_MAC) and self.settings.get("hold_to_draw") in self.HOLD_KEYS:
             self._hold_timer.start()
         else:
             self._hold_timer.stop()
@@ -7635,6 +8123,17 @@ class AnnotationOverlay(QWidget):
         in gets the keyboard back."""
         vk = self.HOLD_KEYS.get(self.settings.get("hold_to_draw"))
         if vk is None:
+            return
+        if IS_MAC:
+            # Arming and releasing hand the keyboard over by themselves
+            # (_mac_arm / _mac_release).
+            down = (key_state or platform_mac.modifier_down)(vk)
+            if down and not self._held and self._passthrough and self._wanted:
+                self._held = True
+                self.set_passthrough(False)
+            elif not down and self._held:
+                self._held = False
+                self.set_passthrough(True)
             return
         user32 = None
         if IS_WIN:
@@ -7767,15 +8266,18 @@ class AnnotationOverlay(QWidget):
         about."""
         if self.recording.active:
             if ConfirmDialog("A recording is running",
+                             "Stop it and save the file, then quit?" if IS_MAC else
                              "Stop it and save the file, then exit?",
+                             "Stop, save and quit" if IS_MAC else
                              "Stop, save and exit", self).exec():
                 self.recording.stop_and_quit()
             return
         n = len(self.canvas._shapes)
+        verb = "Quit" if IS_MAC else "Exit"
         if n and not ConfirmDialog(
-                "Exit Screen Annotator Pro?",
+                f"{verb} Screen Annotator Pro?",
                 f"The {n} mark{'s' if n != 1 else ''} on screen will be gone — "
-                "they aren't saved anywhere.", "Exit", self).exec():
+                "they aren't saved anywhere.", verb, self).exec():
             return
         QApplication.quit()
 
@@ -7818,6 +8320,16 @@ class AnnotationOverlay(QWidget):
             self.toggle_zoom()
         elif k == Key.Key_Escape and self.canvas.board is not None:
             self.leave_board()                   # first Esc leaves the board
+        elif IS_MAC and ctrl and k == Key.Key_Q:
+            self.request_exit()                  # ⌘Q, as in every Mac app
+        elif IS_MAC and ctrl and k == Key.Key_Comma:
+            self.toolbar._open_settings()        # ⌘, opens Settings
+        elif IS_MAC and ctrl and k in (Key.Key_Question, Key.Key_Slash):
+            self.open_guide()                    # ⌘? is Help on a Mac
+        elif IS_MAC and ctrl and k == Key.Key_Z and mods & KM.ShiftModifier:
+            self.canvas.redo()                   # ⇧⌘Z
+        elif IS_MAC and k == Key.Key_Backspace and self.canvas._selection:
+            self.canvas.delete_selected()        # the Mac's "delete" key
         elif k == Key.Key_Escape:
             # Esc means "stop taking my clicks", not "disappear" — the marks
             # stay up and the dock stays reachable.
@@ -7910,9 +8422,38 @@ def _convert_recording(overlay) -> None:
 
 
 # ── System tray ────────────────────────────────────────────────────────────────
+def _menu_bar_icon() -> QIcon:
+    """A template image for the Mac menu bar: black and alpha only, which
+    macOS tints for light and dark menu bars and the highlighted state."""
+    icon = QIcon()
+    for size in (18, 36):
+        pix = QPixmap(size, size)
+        pix.fill(QColor(0, 0, 0, 0))
+        p = QPainter(pix)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        s = size / 18.0
+        p.translate(9 * s, 9 * s)
+        p.rotate(-45)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(0, 0, 0))
+        body = QPainterPath()
+        body.addRoundedRect(QRectF(-2.4 * s, -7.6 * s, 4.8 * s, 11.0 * s), 1.2 * s, 1.2 * s)
+        p.drawPath(body)
+        tip = QPolygonF([QPointF(-2.4 * s, 4.2 * s), QPointF(2.4 * s, 4.2 * s),
+                         QPointF(0, 8.4 * s)])
+        p.drawPolygon(tip)
+        p.end()
+        pix.setDevicePixelRatio(size / 18.0)
+        icon.addPixmap(pix)
+    icon.setIsMask(True)
+    return icon
+
+
 def _setup_tray(overlay: AnnotationOverlay) -> QSystemTrayIcon:
     ico_path = _resource(os.path.join('icons', 'tray.ico'))
-    if os.path.exists(ico_path):
+    if IS_MAC:
+        tray_icon = _menu_bar_icon()
+    elif os.path.exists(ico_path):
         tray_icon = QIcon(ico_path)
     else:
         # fallback: small blue dot (icons not generated yet)
@@ -7927,14 +8468,26 @@ def _setup_tray(overlay: AnnotationOverlay) -> QSystemTrayIcon:
         tray_icon = QIcon(pix)
 
     tray = QSystemTrayIcon(tray_icon)
-    tray.setToolTip("Screen Annotator Pro — click to show/hide")
+    tray.setToolTip("Screen Annotator Pro" if IS_MAC else
+                    "Screen Annotator Pro — click to show/hide")
 
     menu = QMenu()
-    menu.setStyleSheet(
-        "QMenu{background:#1c1c1e;color:#e5e5e7;border:1px solid #3a3a3c;border-radius:8px;}"
-        "QMenu::item{padding:6px 20px;}"
-        "QMenu::item:selected{background:#0A84FF;border-radius:4px;}"
-    )
+    if not IS_MAC:          # a Mac menu stays a native menu
+        menu.setStyleSheet(
+            "QMenu{background:#1c1c1e;color:#e5e5e7;border:1px solid #3a3a3c;border-radius:8px;}"
+            "QMenu::item{padding:6px 20px;}"
+            "QMenu::item:selected{background:#0A84FF;border-radius:4px;}"
+        )
+    if IS_MAC:
+        draw_action = menu.addAction("Draw")
+        draw_action.triggered.connect(lambda: overlay.toggle_passthrough()
+                                      if overlay._passthrough else None)
+        shot_action = menu.addAction("Take a screenshot")
+        shot_action.triggered.connect(overlay.take_screenshot)
+        if ocr_available():
+            read_action = menu.addAction("Snip & Read")
+            read_action.triggered.connect(overlay.activate_ocr)
+        menu.addSeparator()
     show_action = menu.addAction("Show / Hide")
     show_action.triggered.connect(overlay.toggle)
 
@@ -7952,14 +8505,22 @@ def _setup_tray(overlay: AnnotationOverlay) -> QSystemTrayIcon:
     conv_action.triggered.connect(lambda: _convert_recording(overlay))
 
     menu.addSeparator()
-    quit_action = menu.addAction("Exit")
+    if IS_MAC:
+        guide_action = menu.addAction("Guide")
+        guide_action.triggered.connect(overlay.open_guide)
+        settings_action = menu.addAction("Settings…")
+        settings_action.triggered.connect(overlay.toolbar._open_settings)
+        menu.addSeparator()
+    quit_action = menu.addAction("Quit Screen Annotator Pro" if IS_MAC else "Exit")
     quit_action.triggered.connect(overlay.request_exit)
 
     tray.setContextMenu(menu)
-    tray.activated.connect(
-        lambda reason: overlay.toggle()
-        if reason == QSystemTrayIcon.ActivationReason.Trigger else None
-    )
+    if not IS_MAC:
+        # On a Mac a click opens the menu, as it does for every menu bar icon.
+        tray.activated.connect(
+            lambda reason: overlay.toggle()
+            if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+        )
     tray.show()
     return tray
 
@@ -7985,8 +8546,15 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
 
     check("ffmpeg", lambda: find_ffmpeg() and ffmpeg_version() or 1 / 0)
     check("hashlib", lambda: hashlib.sha256(b"x").hexdigest()[:12])
-    check("packaged", platform_win.is_packaged)
-    check("startup", platform_win.startup_status)
+    check("packaged", platform_os.is_packaged)
+    check("startup", platform_os.startup_status)
+    if IS_MAC:
+        check("helper", lambda: mac_helper.helper().call("hello", timeout=20))
+        check("helper permissions", mac_helper.permissions)
+        check("ffmpeg h264_videotoolbox", lambda: _has_encoder("h264_videotoolbox"))
+        check("ffmpeg libvpx-vp9", lambda: _has_encoder("libvpx-vp9"))
+        check("no GPL ffmpeg", _ffmpeg_is_lgpl)
+        check("sandbox", platform_mac.in_sandbox)
     check("hotkeys", lambda: f"{hotkey_mgr.available} {hotkey_mgr.failures()}")
     check("ocr", ocr_available)
     if IS_WIN:      # PyAudioWPatch bundled: the PC's sound can be recorded
@@ -7996,12 +8564,14 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
     def read_text():
         # Proves the frozen build carries every WinRT module OCR needs.
         if not ocr_win.available():
+            if IS_MAC:
+                raise RuntimeError("Vision text recognition not available")
             return f"windows ocr not available ({ocr_win.languages()})"
         img = QImage(520, 90, QImage.Format.Format_RGB32)
         img.fill(QColor("white"))
         p = QPainter(img)
         p.setPen(QColor("black"))
-        p.setFont(QFont("Arial", 28))
+        p.setFont(QFont("Helvetica" if IS_MAC else "Arial", 28))
         p.drawText(12, 60, "Self test 2026")
         p.end()
         if img.pixelColor(img.width() // 2, img.height() // 2) == QColor("white") \
@@ -8012,7 +8582,7 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
         if "2026" not in text:
             raise RuntimeError(f"read {text!r}")
         return repr(text)
-    check("windows ocr read", read_text)
+    check("mac ocr read" if IS_MAC else "windows ocr read", read_text)
     check("settings dialog", lambda: SettingsDialog(settings_mgr, hotkey_mgr,
                                                     overlay).close())
     check("help dialog", lambda: HelpDialog(settings_mgr, overlay).close())
@@ -8025,6 +8595,114 @@ def _self_test(overlay, settings_mgr, hotkey_mgr) -> int:
         pass
     print("\n".join(lines))
     return 0 if ok else 1
+
+
+def _has_encoder(name: str) -> str:
+    out = subprocess.run([find_ffmpeg(), "-hide_banner", "-encoders"],
+                         capture_output=True, text=True, timeout=30).stdout
+    if f" {name} " not in out:
+        raise RuntimeError(f"{name} missing")
+    return "yes"
+
+
+def _ffmpeg_is_lgpl() -> str:
+    """The App Store build must not ship a GPL ffmpeg (no libx264)."""
+    out = subprocess.run([find_ffmpeg(), "-hide_banner", "-buildconf"],
+                         capture_output=True, text=True, timeout=30).stdout
+    if "--enable-gpl" in out or "libx264" in out:
+        raise RuntimeError("this ffmpeg is a GPL build")
+    return "LGPL"
+
+
+class _WindowLevels(QObject):
+    """Mac: every window of the app floats above other apps' windows and
+    full-screen apps, on every Space — the drawing layer at one level, the
+    dock, dialogs and panels just above it. Qt's own "stays on top" is the
+    modal-panel level, under the menu bar and every floating window."""
+
+    def eventFilter(self, obj, event):
+        # Menus, drop-down lists and tooltips keep Qt's levels, which are
+        # higher still.
+        if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) \
+                and obj.isWindow() \
+                and obj.windowType() not in (WType.Popup, WType.ToolTip):
+            level = platform_mac.OVERLAY_LEVEL if obj.property("sap_overlay") \
+                else platform_mac.CHROME_LEVEL
+            platform_mac.pin_window(obj, level)
+        return False
+
+
+def _lower_native_panels():
+    """The Mac's open/save panels and colour picker are separate windows at
+    the normal level: they would open underneath everything of ours."""
+    for name in ("getOpenFileName", "getSaveFileName", "getExistingDirectory",
+                 "getOpenFileNames"):
+        original = getattr(QFileDialog, name)
+
+        def wrapped(*a, _original=original, **k):
+            with platform_mac.lowered():
+                return _original(*a, **k)
+        setattr(QFileDialog, name, staticmethod(wrapped))
+    from PySide6.QtWidgets import QColorDialog
+    original_color = QColorDialog.getColor
+
+    def get_color(*a, **k):
+        with platform_mac.lowered():
+            return original_color(*a, **k)
+    QColorDialog.getColor = staticmethod(get_color)
+
+
+def _restore_mac_folders(settings_mgr):
+    """Sandboxed: a folder picked in an earlier session is only reachable
+    again through the bookmark made when it was picked."""
+    for key in ("rec_dir", "shot_dir"):
+        bookmark = settings_mgr.get(key + "_bookmark")
+        if not settings_mgr.get(key) or not bookmark:
+            continue
+        path = platform_mac.open_bookmark(bookmark)
+        if path:
+            settings_mgr.set(key, path)
+
+
+class _PermissionAsk(QObject):
+    """Ask macOS for a permission off the GUI thread — the system's prompt
+    waits for the user — and say the answer on it."""
+
+    answered = Signal(bool)
+
+    def __init__(self, kind: str, parent=None):
+        super().__init__(parent)
+        self._kind = kind
+
+    def start(self):
+        def run():
+            self.answered.emit(mac_helper.request_permission(self._kind))
+        threading.Thread(target=run, daemon=True, name="permission").start()
+
+
+def _first_run_mac(overlay):
+    """Once: explain the Screen Recording permission and ask for it. Without
+    it screenshots, Snip & Read and recording can't see other apps."""
+    settings = overlay.settings
+    if settings.get("mac_permission_asked") or not mac_helper.available():
+        return
+    if mac_helper.permissions().get("screen") == "granted":
+        settings.set("mac_permission_asked", True)
+        settings.save()
+        return
+    settings.set("mac_permission_asked", True)
+    settings.save()
+    if ConfirmDialog(
+            "One permission to allow",
+            "Drawing works right away. Screenshots, Snip & Read, Find private "
+            "info and recording also need to see the screen: macOS asks you to "
+            "allow Screen & System Audio Recording for Screen Annotator Pro.\n\n"
+            "Everything stays on your Mac — nothing is sent anywhere.",
+            "Continue", overlay).exec():
+        asker = _PermissionAsk("screen", overlay)
+        asker.answered.connect(lambda ok: None if ok else platform_mac.open_settings("screen"))
+        asker.start()
+        overlay._permission_ask = asker     # kept alive
 
 
 def main():
@@ -8045,6 +8723,11 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Screen Annotator Pro")
     app.setQuitOnLastWindowClosed(False)
+    if IS_MAC:
+        platform_mac.set_accessory()            # menu bar only, no Dock icon
+        app._levels = _WindowLevels(app)
+        app.installEventFilter(app._levels)
+        _lower_native_panels()
 
     # The icon assets are generated, not committed (see create_icons.py),
     # so a fresh checkout run from source has none yet. Render them once,
@@ -8065,6 +8748,8 @@ def main():
         app.setWindowIcon(QIcon(ico_path))
 
     settings_mgr = SettingsManager()
+    if IS_MAC:
+        _restore_mac_folders(settings_mgr)
     _apply_dlg_theme(settings_mgr.get("theme"))
     # Must happen before the dock is constructed — every widget on it reads
     # these sizes as it is built.
@@ -8092,10 +8777,25 @@ def main():
     hints = HintSwitch(settings_mgr)            # Settings → General → hints
     app.installEventFilter(hints)
 
+    if IS_MAC:
+        app.aboutToQuit.connect(lambda: mac_helper.helper().stop(timeout=20))
+        # Opened again from Finder or Launchpad while hidden: show the dock.
+        # (Qt reports a reopen as the app becoming active.)
+        def reopened(state):
+            if state == Qt.ApplicationState.ApplicationActive and not overlay._wanted \
+                    and not overlay.recording.active \
+                    and not any(w.isVisible() for w in QApplication.topLevelWidgets()):
+                overlay.toggle()
+        app.applicationStateChanged.connect(reopened)
+
     if self_test:
         code = _self_test(overlay, settings_mgr, hotkey_mgr)
         hotkey_mgr.stop()
+        if IS_MAC:
+            mac_helper.helper().stop(timeout=5)
         sys.exit(code)
+    if IS_MAC:
+        QTimer.singleShot(2500, lambda: _first_run_mac(overlay))
     # Held here: a parentless window with no reference is collected at once.
     overlay._welcome = None
     QTimer.singleShot(900, lambda: setattr(overlay, "_welcome",

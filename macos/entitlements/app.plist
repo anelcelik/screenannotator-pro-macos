@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app itself. App Store builds add com.apple.application-identifier and
+     com.apple.developer.team-identifier (sign.sh does, from TEAM_ID). -->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!-- Record the microphone. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+    <!-- The webcam bubble. -->
+    <key>com.apple.security.device.camera</key>
+    <true/>
+    <!-- Open/save marks, Save as…, a recordings folder you pick. -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <!-- …and that folder again after a restart. -->
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+    <!-- Recordings go to Movies, screenshots to Pictures. -->
+    <key>com.apple.security.assets.movies.read-write</key>
+    <true/>
+    <key>com.apple.security.assets.pictures.read-write</key>
+    <true/>
+</dict>
+</plist>
