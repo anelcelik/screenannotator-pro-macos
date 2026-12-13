@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Build output
+build/
+dist/
+vendor/
+helper/.build/
+*.app
+*.pkg
+*.dmg
+
+# Generated icons (re-created by create_icons.py / make-icons.sh)
+app/icons/
+macos/AppIcon.iconset/
+macos/AppIcon.icns
+
+# Secrets — signing material never goes in git
+*.p12
+*.p8
+*.cer
+*.mobileprovision
+*.provisionprofile
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+self-test.log

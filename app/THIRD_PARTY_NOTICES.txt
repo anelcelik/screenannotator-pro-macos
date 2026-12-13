@@ -1,0 +1,55 @@
+Screen Annotator Pro — open-source components
+=============================================
+
+Screen Annotator Pro is built on the open-source software below. Each
+component is distributed under its own license; the full license texts are
+available at the links given, and FFmpeg's is included next to this file
+(ffmpeg-LICENSE.txt).
+
+
+FFmpeg                      GNU General Public License v3
+  The recorder runs ffmpeg.exe as a separate program. This copy is built
+  from the FFmpeg 9.0.2 source for this app, with only the parts it uses,
+  and includes x264 (GPL v2+), libvpx (BSD) and Opus (BSD). Versions,
+  source links and checksums are in ffmpeg-README.txt next to this file;
+  the build script is ffmpeg/build-ffmpeg.sh in the app's source.
+  https://ffmpeg.org/legal.html
+  Source: https://ffmpeg.org/releases/
+
+Qt 6                        GNU Lesser General Public License v3
+  https://www.qt.io/licensing/open-source-lgpl-obligations
+  Source: https://download.qt.io/official_releases/qt/
+
+Qt for Python (PySide6,      GNU Lesser General Public License v3
+Shiboken6)
+  The Qt Company Ltd. The Qt and PySide6 libraries ship as separate files
+  in the installed app, so they can be replaced with a modified version.
+  https://doc.qt.io/qtforpython-6/licenses.html
+  Source: https://code.qt.io/cgit/pyside/pyside-setup.git/
+
+Python 3.12                 Python Software Foundation License
+  https://docs.python.org/3/license.html
+
+pynput                      GNU Lesser General Public License v3
+  https://github.com/moses-palmer/pynput
+
+Python/WinRT (winrt-*)      MIT License
+  https://github.com/pywinrt/pywinrt
+
+PyAudioWPatch, PortAudio    MIT License
+  Records what the PC plays (WASAPI loopback).
+  https://github.com/s0d3s/PyAudioWPatch
+  https://www.portaudio.com/license.html
+
+
+Only in builds that include Snip & Read (OCR):
+
+EasyOCR                     Apache License 2.0
+  https://github.com/JaidedAI/EasyOCR
+PyTorch, torchvision        BSD 3-Clause License
+  https://github.com/pytorch/pytorch
+NumPy, SciPy, scikit-image  BSD 3-Clause License
+OpenCV                      Apache License 2.0
+Pillow                      MIT-CMU License
+deep-translator             Apache License 2.0
+  https://github.com/nidhaloff/deep-translator
