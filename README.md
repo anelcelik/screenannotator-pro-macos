@@ -92,8 +92,17 @@ The finished app checks itself too: `…/Contents/MacOS/ScreenAnnotatorPro --sel
 
 ## Status
 
-- CI builds, tests and self-tests the sandboxed app on every push
-  (`.github/workflows/macos.yml`).
+- CI on a GitHub Apple silicon runner (macOS 15), on every push
+  (`.github/workflows/macos.yml`):
+  - builds the LGPL ffmpeg, the Swift helper and the sandboxed `.app`
+  - runs the test suite
+  - drives the helper for real (`macos/smoke_helper.py`): a screenshot, text
+    recognition, and two recordings, one with a pause and one with the Mac's
+    sound
+  - runs the finished app's `--self-test` inside the App Store sandbox
+  - opens the app and keeps a screenshot of it running
+  - checks what App Review checks: Info.plist, minimum macOS, sandboxing of
+    every executable, no Homebrew links
 - Not yet done: a run on a real Mac by a person, App Store signing
   certificates and the App Store Connect record — see
   [docs/APPSTORE.md](docs/APPSTORE.md).
