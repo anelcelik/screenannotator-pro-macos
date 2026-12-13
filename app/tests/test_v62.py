@@ -127,7 +127,7 @@ def test_copy_puts_the_file_on_the_clipboard(A, tmp_path):
 def test_guide_covers_every_topic_and_searches(A, settings):
     g = A.HelpDialog(settings)
     for topic in ("Start", "Draw", "Edit", "Present", "Private", "Capture",
-                  "Record", "Pen", "Shortcuts", "Settings", "FAQ"):
+                  "Record", "Shortcuts", "Settings", "FAQ") + (() if A.IS_MAC else ("Pen",)):
         assert topic in g._sections
     assert len(g.visible_titles()) > 50
     g.search.setText("iban")

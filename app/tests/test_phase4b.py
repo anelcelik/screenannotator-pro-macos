@@ -5,6 +5,7 @@ import shutil
 import time
 
 import pytest
+from conftest import TEST_VIDEO_CODEC  # noqa: E402
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPointingDevice, QTabletEvent
 from PySide6.QtTest import QTest
@@ -123,7 +124,7 @@ def clip(tmp_path):
     path = tmp_path / "rec.mp4"
     subprocess.run([ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i",
                     "testsrc=size=320x240:rate=15:duration=4", "-pix_fmt", "yuv420p",
-                    str(path)], check=True, timeout=60)
+                    *TEST_VIDEO_CODEC, str(path)], check=True, timeout=60)
     return str(path)
 
 

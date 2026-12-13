@@ -4,6 +4,7 @@ import shutil
 import time
 
 import pytest
+from conftest import TEST_VIDEO_CODEC  # noqa: E402
 from PySide6.QtCore import QRect
 from PySide6.QtTest import QTest
 
@@ -77,8 +78,8 @@ def test_pause_makes_pieces_that_are_joined(qapp, tmp_path, monkeypatch):
     # ffmpeg standing in for Desktop Duplication: a live test picture.
     monkeypatch.setattr(rec, "_command", lambda path: [
         FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-re", "-f", "lavfi",
-        "-i", "testsrc=size=160x120:rate=10", "-c:v", "libx264",
-        "-pix_fmt", "yuv420p", path])
+        "-i", "testsrc=size=160x120:rate=10",
+        *(TEST_VIDEO_CODEC or ["-c:v", "libx264"]), "-pix_fmt", "yuv420p", path])
     done = []
     rec.finished.connect(done.append)
     rec.failed.connect(lambda m: done.append("FAILED " + m))

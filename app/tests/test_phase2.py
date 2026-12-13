@@ -260,6 +260,7 @@ def test_region_screenshot_is_cropped_with_its_marks(A, monkeypatch):
             return pm
 
     monkeypatch.setattr(QApplication, "primaryScreen", staticmethod(lambda: Screen()))
+    monkeypatch.setattr(A.mac_helper, "available", lambda: False)   # the fake screen
     img = cv.capture_annotated(QRect(90, 90, 40, 40)).toImage()
     assert (img.width(), img.height()) == (50, 50)             # 40 logical × 1.25
     assert img.pixelColor(20, 20).name() == "#000000"          # the mark, in place
@@ -283,7 +284,8 @@ def test_screenshots_default_to_pictures_screenshots(A, settings, tmp_path, monk
     from PySide6.QtCore import QStandardPaths
     monkeypatch.setattr(QStandardPaths, "writableLocation",
                         staticmethod(lambda *_: str(tmp_path / "Pictures")))
-    assert A.screenshot_dir(settings) == str(tmp_path / "Pictures" / "Screenshots")
+    folder = "Screen Annotator Pro" if A.IS_MAC else "Screenshots"
+    assert A.screenshot_dir(settings) == str(tmp_path / "Pictures" / folder)
     settings.set("shot_dir", str(tmp_path))
     assert A.screenshot_dir(settings) == str(tmp_path)
 
@@ -292,7 +294,8 @@ def test_screenshots_default_to_pictures_screenshots(A, settings, tmp_path, monk
 
 def test_screenshot_has_a_shortcut(A, settings):
     assert "screenshot_hotkey" in A.HOTKEY_SETTINGS
-    assert A.shortcut_label(settings, "screenshot_hotkey") == "Ctrl+PrtSc"
+    assert A.shortcut_label(settings, "screenshot_hotkey") == \
+        ("⌃⇧S" if A.IS_MAC else "Ctrl+PrtSc")
 
 
 def test_welcome_tips_only_on_a_first_run(A, overlay):

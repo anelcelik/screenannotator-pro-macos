@@ -196,7 +196,8 @@ def test_a_bad_file_is_refused_politely(A, overlay, tmp_path, monkeypatch):
 def test_hold_a_key_to_draw(A, overlay):
     overlay.set_passthrough(True)
     overlay.settings.set("hold_to_draw", "rctrl")
-    overlay._poll_hold(key_state=lambda vk: vk == 0xA3)
+    # Right Ctrl: a virtual-key code on Windows, a name on a Mac
+    overlay._poll_hold(key_state=lambda vk: vk in (0xA3, "rctrl"))
     assert not overlay._passthrough
     overlay._poll_hold(key_state=lambda vk: False)
     assert overlay._passthrough

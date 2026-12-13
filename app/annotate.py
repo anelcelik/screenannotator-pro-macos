@@ -228,11 +228,11 @@ if IS_MAC:
     # combinations are taken everywhere. Stored in Qt's names, where "cmd"
     # (Meta) is the Control key — see hotkeys.py.
     _DEFAULT_SETTINGS.update({
-        "hotkey":            "<cmd>+<shift>+a",
-        "visibility_hotkey": "<cmd>+<shift>+h",
-        "ocr_hotkey":        "<cmd>+<shift>+t",
-        "rec_hotkey":        "<cmd>+<shift>+r",
-        "screenshot_hotkey": "<cmd>+<shift>+s",
+        "hotkey":            "<shift>+<cmd>+a",
+        "visibility_hotkey": "<shift>+<cmd>+h",
+        "ocr_hotkey":        "<shift>+<cmd>+t",
+        "rec_hotkey":        "<shift>+<cmd>+r",
+        "screenshot_hotkey": "<shift>+<cmd>+s",
         # A capture is one display on a Mac; "all" means the one in use.
         "rec_area":          "screen",
         # Folders picked in Settings, reopened through the sandbox each start.

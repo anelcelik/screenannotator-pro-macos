@@ -20,6 +20,27 @@ import pytest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 
+MAC = sys.platform == "darwin"
+# How the tests' stand-in videos are encoded. The Mac's ffmpeg is the App
+# Store build (LGPL): no x264 and no MPEG-4 Part 2, H.264 from VideoToolbox.
+TEST_VIDEO_CODEC = (["-c:v", "h264_videotoolbox", "-allow_sw", "1", "-b:v", "1M"]
+                    if MAC else [])
+
+
+def pytest_unconfigure(config):
+    """Leave without Qt's teardown: offscreen Qt can crash on its way out
+    (a segfault after every test passed), which would turn a green run red."""
+    import faulthandler
+    faulthandler.disable()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(int(getattr(config, "_sap_exit", 0)))
+
+
+def pytest_sessionfinish(session, exitstatus):
+    session.config._sap_exit = exitstatus
+
+
 @pytest.fixture(scope="session")
 def qapp():
     app = QApplication.instance() or QApplication(sys.argv)

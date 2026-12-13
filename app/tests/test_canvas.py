@@ -170,6 +170,7 @@ def test_screenshot_marks_land_right_at_125_percent(A, monkeypatch):
             return pm
 
     monkeypatch.setattr(QApplication, "primaryScreen", staticmethod(lambda: Screen()))
+    monkeypatch.setattr(A.mac_helper, "available", lambda: False)   # the fake screen
     img = cv.capture_annotated().toImage()
     assert img.pixelColor(130, 130).name() == "#000000"
     assert img.pixelColor(150, 150).name() == "#ffffff"   # 1.5625× would cover it

@@ -24,20 +24,23 @@ for name in ('ffmpeg-LICENSE.txt', 'ffmpeg-README.txt'):
     if os.path.isfile(path):
         datas.append((path, 'licenses'))
 
-# Qt frameworks and plugins nothing loads — the Mac names, on top of the
-# Windows ones in build_filters.py.
-MAC_DROP = {
-    'QtNetwork', 'QtQml', 'QtQuick', 'QtPdf', 'QtSvg', 'QtOpenGLWidgets',
-    'QtVirtualKeyboard', 'QtDesigner', 'QtHelp', 'QtUiTools', 'QtSql', 'QtTest',
-    'QtConcurrent', 'QtXml', 'QtDBus', 'QtPrintSupport',
-    'libqtiff', 'libqwebp', 'libqsvg', 'libqgif', 'libqtga', 'libqwbmp',
-    'libqpdf', 'libqico', 'libqmacheif', 'libqmacjp2', 'libqminimal',
-    'libqwebgl', 'libqvnc', 'libqtuiotouchplugin', 'qmltooling',
-}
+# Qt plugins nothing loads. Whole plugin folders only: dropping a framework's
+# binary while PyInstaller keeps the framework's folder leaves broken links
+# inside the bundle, and codesign then refuses the app.
+MAC_DROP_PLUGIN_DIRS = (
+    '/plugins/imageformats/',       # PNG is built into QtGui; nothing else is read
+    '/plugins/iconengines/',        # SVG icons (QtSvg)
+    '/plugins/tls/',                # QtNetwork
+    '/plugins/networkinformation/', # QtNetwork
+    '/plugins/generic/', '/plugins/platforminputcontexts/',
+    '/plugins/platforms/libqminimal', '/plugins/platforms/libqwebgl',
+    '/plugins/platforms/libqvnc',
+)
 
 
 def keep_binary(dest):
-    return _bf.keep_binary(dest) and not any(drop in dest for drop in MAC_DROP)
+    path = '/' + dest.replace('\\', '/')
+    return _bf.keep_binary(dest) and not any(d in path for d in MAC_DROP_PLUGIN_DIRS)
 
 
 a = Analysis(
@@ -64,6 +67,8 @@ a = Analysis(
         'winrt', 'pyaudiowpatch', 'pynput', 'ocr_win',
         'tkinter', '_tkinter', 'curses', 'lib2to3', 'test', 'unittest',
         'PIL', 'numpy',
+        # No network code at all: OpenSSL stays out (hashlib has its own)
+        'ssl', '_ssl', '_hashlib',
     ],
     noarchive=False,
     target_arch='arm64',

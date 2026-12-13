@@ -23,8 +23,8 @@ def migrated(A, saved):
 def test_old_browser_clashing_defaults_are_replaced(A):
     d = migrated(A, {"ocr_hotkey": "<ctrl>+t", "rec_hotkey": "<ctrl>+<shift>+r",
                      "hotkey": "<ctrl>+<shift>+a"})
-    assert d["ocr_hotkey"] == "<ctrl>+<alt>+t"
-    assert d["rec_hotkey"] == "<ctrl>+<alt>+r"
+    assert d["ocr_hotkey"] == A._DEFAULT_SETTINGS["ocr_hotkey"]
+    assert d["rec_hotkey"] == A._DEFAULT_SETTINGS["rec_hotkey"]
     assert d["hotkey"] == "<ctrl>+<shift>+a"          # the app's identity stays
     assert d["hotkeys_version"] == 2
 
@@ -169,7 +169,7 @@ def test_settings_rejects_unsafe_and_duplicate_shortcuts(A, overlay, settings):
     toggle.set_combo("a")
     assert not dlg._check_shortcuts()
     assert err.text()
-    toggle.set_combo("<ctrl>+<alt>+r")                  # same as record
+    toggle.set_combo(settings.get("rec_hotkey"))        # same as record
     assert not dlg._check_shortcuts()
     assert "Start / stop recording" in err.text()
     assert "Draw / click-through" in dlg._hk_fields["rec_hotkey"][1].text()
@@ -194,7 +194,7 @@ def test_settings_can_clear_a_shortcut(A, overlay, settings):
 def test_help_lists_the_configured_shortcuts(A, settings):
     settings.set("rec_hotkey", "<ctrl>+<alt>+<f9>")
     rows = dict(A.HelpDialog(settings)._shortcuts())
-    assert "Ctrl+Alt+F9" in rows
+    assert A.hotkeys.display("<ctrl>+<alt>+<f9>") in rows
     assert "Esc" in rows and "Click-through" in rows["Esc"]
 
 
@@ -234,7 +234,8 @@ def test_running_as_script_keeps_one_module(tmp_path):
     """The dock's `import annotate` loaded a second copy when the app ran as
     __main__, and that copy never got the dark theme."""
     home = tmp_path / "home"
-    cfg = home / ".config" / "ScreenAnnotatorPro"
+    cfg = (home / "Library" / "Application Support" if sys.platform == "darwin"
+           else home / ".config") / "ScreenAnnotatorPro"
     cfg.mkdir(parents=True)
     (cfg / "settings.json").write_text('{"theme": "dark"}')
     code = r'''

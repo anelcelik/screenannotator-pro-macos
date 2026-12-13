@@ -34,6 +34,13 @@ if [[ -n "${PROVISIONING_PROFILE:-}" ]]; then
       "$ENTITLEMENTS"
 fi
 
+# A link to nothing inside the bundle makes codesign fail with a bare
+# "No such file or directory" — name it instead.
+broken="$(find "$APP" -type l ! -exec test -e {} \; -print)"
+if [[ -n "$broken" ]]; then
+  echo "Broken links inside the app:" >&2; echo "$broken" >&2; exit 1
+fi
+
 echo "── signing as ${IDENTITY}"
 # 1. Every Mach-O library inside: .dylib, .so and the frameworks' binaries.
 MAIN="$APP/Contents/MacOS/ScreenAnnotatorPro"

@@ -8,6 +8,7 @@ import time
 import wave
 
 import pytest
+from conftest import TEST_VIDEO_CODEC  # noqa: E402
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QWheelEvent
 from PySide6.QtTest import QTest
@@ -98,7 +99,8 @@ def test_mix_command(A):
 def make_video(path, seconds=2):
     subprocess.run([FFMPEG, "-loglevel", "error", "-y", "-f", "lavfi", "-i",
                     f"testsrc=size=320x240:rate=15:duration={seconds}",
-                    "-pix_fmt", "yuv420p", str(path)], check=True, timeout=60)
+                    "-pix_fmt", "yuv420p", *TEST_VIDEO_CODEC, str(path)],
+                   check=True, timeout=60)
 
 
 def make_wav(path, seconds=2, rate=48000):

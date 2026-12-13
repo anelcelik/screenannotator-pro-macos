@@ -150,10 +150,12 @@ def state(*vks):
 
 def test_shortcuts_and_special_keys_are_shown(A):
     down = set()
-    assert A.keys_pressed(down, state(0x11, 0x53)) == "Ctrl + S"
+    mac = A.IS_MAC              # ⌃ ⌥ ⇧ ⌘ with spaces, as macOS writes them
+    assert A.keys_pressed(down, state(0x11, 0x53)) == ("⌃ S" if mac else "Ctrl + S")
     assert A.keys_pressed(down, state(0x11, 0x53)) == ""          # held: once
-    assert A.keys_pressed(set(), state(0x11, 0x10, 0x5A)) == "Ctrl + Shift + Z"
-    assert A.keys_pressed(set(), state(0x0D)) == "Enter"
+    assert A.keys_pressed(set(), state(0x11, 0x10, 0x5A)) == \
+        ("⌃ ⇧ Z" if mac else "Ctrl + Shift + Z")
+    assert A.keys_pressed(set(), state(0x0D)) == ("Return" if mac else "Enter")
     assert A.keys_pressed(set(), state(0x74)) == "F5"
 
 

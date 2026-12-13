@@ -45,8 +45,8 @@ def test_every_shortcut_key_has_a_mac_key_code():
 
 def test_mac_default_shortcuts_are_valid(monkeypatch):
     monkeypatch.setattr(H, "IS_MAC", True)
-    for combo in ("<cmd>+<shift>+a", "<cmd>+<shift>+h", "<cmd>+<shift>+t",
-                  "<cmd>+<shift>+r", "<cmd>+<shift>+s"):
+    for combo in ("<shift>+<cmd>+a", "<shift>+<cmd>+h", "<shift>+<cmd>+t",
+                  "<shift>+<cmd>+r", "<shift>+<cmd>+s"):
         assert H.problem(combo) == "", combo
         assert H.parse(combo)[1] in H.MAC_KEYCODES
     assert "⌘" in H.problem("<shift>+a")
@@ -137,7 +137,11 @@ def test_mac_guide_names_no_windows_things(A):
 def test_mac_defaults(A):
     if not ON_MAC:
         pytest.skip("defaults are picked at import time")
-    assert A._DEFAULT_SETTINGS["hotkey"] == "<cmd>+<shift>+a"
+    assert A._DEFAULT_SETTINGS["hotkey"] == "<shift>+<cmd>+a"
+    for key in ("hotkey", "visibility_hotkey", "ocr_hotkey", "rec_hotkey",
+                "screenshot_hotkey"):
+        combo = A._DEFAULT_SETTINGS[key]
+        assert H.canonical(combo) == combo, key       # stored the way the app writes it
     assert A._DEFAULT_SETTINGS["rec_area"] == "screen"
 
 
