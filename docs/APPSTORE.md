@@ -102,7 +102,9 @@ from anything on screen — and record it all with every mark in the video.
 **Support URL**: https://annotator.pro
 **Marketing URL**: https://annotator.pro
 **Privacy Policy URL**: https://github.com/anelcelik/screenannotator-pro-macos/blob/main/docs/PRIVACY.md
-(or put the same text on annotator.pro/privacy and use that)
+— the Windows policy on https://products.celikovic.xyz/screenannotator.html,
+adapted for the Mac. Once that page has a Mac section, link it instead so both
+stores point to one page.
 
 **Copyright**: 2026 Casultra
 
