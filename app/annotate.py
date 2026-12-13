@@ -3113,8 +3113,9 @@ def open_store_review(owner: QWidget | None = None) -> bool:
                 return True
         except Exception:
             pass
-    if IS_MAC and platform_mac.request_store_rating():
-        return True
+    if IS_MAC:
+        # Apple's prompt or nothing — never the Microsoft Store's page.
+        return platform_mac.request_store_rating()
     if IS_WIN and QDesktopServices.openUrl(QUrl(STORE_REVIEW_URI)):
         return True
     return QDesktopServices.openUrl(QUrl(STORE_WEB_URL))
@@ -7648,6 +7649,63 @@ from dock_toolbar import Toolbar   # noqa: E402 — horizontal dock
 
 
 # ── Overlay window ─────────────────────────────────────────────────────────────
+class _MarksMirror(QWidget):
+    """Mac: the marks on a display the drawing layer isn't on.
+
+    A window can't span displays on a Mac, so the drawing layer covers the
+    display you draw on, and each other display gets one of these: a
+    see-through, click-through window that only paints the marks that fall
+    on it. It has the drawing layer's title, so recordings of that display
+    show the marks too."""
+
+    def __init__(self, overlay, screen):
+        super().__init__(None, WType.FramelessWindowHint | WType.WindowStaysOnTopHint
+                         | WType.Tool | WType.WindowTransparentForInput
+                         | WType.WindowDoesNotAcceptFocus)
+        self.setAttribute(WAtt.WA_TranslucentBackground)
+        self.setAttribute(WAtt.WA_ShowWithoutActivating)
+        self.setAttribute(WAtt.WA_TransparentForMouseEvents)
+        self.setWindowTitle(platform_mac.OVERLAY_TITLE)
+        self.setProperty("sap_overlay", True)
+        self._overlay = overlay
+        self.screen_ref = screen
+        self.setGeometry(screen.geometry())
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        platform_mac.set_click_through(self, True)
+
+    def paintEvent(self, e):
+        canvas = self._overlay.canvas
+        p = QPainter(self)
+        p.setRenderHint(RHint.Antialiasing)
+        # Canvas coordinates are desktop coordinates from the canvas' corner.
+        shift = canvas.mapToGlobal(QPoint(0, 0)) - self.geometry().topLeft()
+        p.translate(shift)
+        area = QRectF(e.rect().translated(-shift))
+        canvas.render_annotations(p, selection=False, live=True, area=area)
+        p.end()
+
+
+class _MirrorPump(QObject):
+    """Repaints the mirrors after the canvas paints — at most ten times a
+    second, since what they show rarely changes while you draw elsewhere."""
+
+    def __init__(self, overlay):
+        super().__init__(overlay)
+        self._overlay = overlay
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(100)
+        self._timer.timeout.connect(overlay._refresh_mirrors)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Paint and self._overlay._mirrors \
+                and not self._timer.isActive():
+            self._timer.start()
+        return False
+
+
 class AnnotationOverlay(QWidget):
     RELEASE_AFTER_MS = 15_000
 
@@ -7664,6 +7722,7 @@ class AnnotationOverlay(QWidget):
         self.setProperty("sap_overlay", True)
         self._mac_screen = None       # the display the layer is on (Mac)
         self._prev_app = 0            # who had the keyboard before drawing (Mac)
+        self._mirrors: list = []      # the marks on the other displays (Mac)
 
         self.settings = settings_mgr
         self._hotkeys = hotkey_mgr
@@ -7705,6 +7764,9 @@ class AnnotationOverlay(QWidget):
         self.recording.state_changed.connect(self.toolbar.set_recording)
         self.recording.ticked.connect(self.toolbar.set_record_elapsed)
         self.canvas.shapes_changed.connect(self.sync_window)
+        if IS_MAC:
+            self._mirror_pump = _MirrorPump(self)
+            self.canvas.installEventFilter(self._mirror_pump)
         for fx in ("halo", "ripples", "keys"):
             if settings_mgr.get(f"fx_{fx}"):
                 self.canvas.set_effect(fx, True)
@@ -7763,6 +7825,34 @@ class AnnotationOverlay(QWidget):
         elif not needed and self.isVisible():
             self.hide()
             self._release_timer.start()
+        if IS_MAC:
+            self._sync_mirrors()
+
+    def _sync_mirrors(self):
+        """One mirror per display the drawing layer isn't on, while there are
+        marks to show."""
+        want = self.isVisible() and self.canvas.has_marks()
+        screens = [scr for scr in QApplication.screens()
+                   if scr is not self._mac_screen] if want else []
+        for m in list(self._mirrors):
+            if m.screen_ref not in screens:
+                self._mirrors.remove(m)
+                m.close()
+                m.deleteLater()
+        for scr in screens:
+            m = next((m for m in self._mirrors if m.screen_ref is scr), None)
+            if m is None:
+                m = _MarksMirror(self, scr)
+                self._mirrors.append(m)
+            if m.geometry() != scr.geometry():
+                m.setGeometry(scr.geometry())
+            if not m.isVisible():
+                m.show()
+        self._refresh_mirrors()
+
+    def _refresh_mirrors(self):
+        for m in self._mirrors:
+            m.update()
 
     def _release_window(self):
         """Free the full-desktop buffer (and on Windows the layered-window
@@ -7866,6 +7956,7 @@ class AnnotationOverlay(QWidget):
                 self._mac_screen = scr
             self.setGeometry(scr.geometry())
             self._place_canvas()
+            self._sync_mirrors()
             return
         from PySide6.QtCore import QRect
         rect = QRect()

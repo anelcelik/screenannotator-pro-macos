@@ -52,6 +52,53 @@ jobs:
           path: ffmpeg-out
           retention-days: 1
 
+  tests:
+    needs: ffmpeg
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ffmpeg-mac
+          path: vendor
+      - run: chmod +x vendor/ffmpeg
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install PySide6-Essentials==6.12.1 pytest
+      - name: Swift helper
+        run: |
+          cd helper
+          swift build -c release --arch arm64
+          H="$(swift build -c release --arch arm64 --show-bin-path)/sap-helper"
+          echo "SCREEN_ANNOTATOR_HELPER=$H" >> "$GITHUB_ENV"
+          "$H" --version
+      - name: Helper answers
+        run: |
+          H="$SCREEN_ANNOTATOR_HELPER"
+          "$H" call '{"cmd":"hello"}'
+          "$H" call '{"cmd":"permissions"}'
+          "$H" call '{"cmd":"displays"}' || true
+          "$H" call '{"cmd":"windows"}' || true
+          "$H" call '{"cmd":"mics"}' || true
+          "$H" call '{"cmd":"ocr_languages"}'
+      - name: Tests, one file at a time (a crash in one can't hide the others)
+        env:
+          SCREEN_ANNOTATOR_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg
+          PYTHONFAULTHANDLER: '1'
+        run: |
+          cd app
+          failed=""
+          for f in tests/test_*.py; do
+            echo "::group::$f"
+            python -m pytest "$f" -q -rs --tb=short -p no:cacheprovider || failed="$failed $f"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+
   app:
     needs: ffmpeg
     runs-on: macos-15
@@ -74,30 +121,8 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: '14.0'
         run: |
           python -m pip install --upgrade pip
-          python -m pip install PySide6-Essentials==6.12.1 pytest
+          python -m pip install PySide6-Essentials==6.12.1
           python -m pip install --no-binary pyinstaller pyinstaller==6.22.3
-
-      - name: Swift helper
-        run: |
-          cd helper
-          swift build -c release --arch arm64
-          .build/arm64-apple-macosx/release/sap-helper --version || .build/release/sap-helper --version
-      - name: Helper answers (no permissions on a runner — so just what it can say)
-        run: |
-          H="$(cd helper && swift build -c release --arch arm64 --show-bin-path)/sap-helper"
-          echo "SCREEN_ANNOTATOR_HELPER=$H" >> "$GITHUB_ENV"
-          "$H" call '{"cmd":"hello"}'
-          "$H" call '{"cmd":"permissions"}'
-          "$H" call '{"cmd":"displays"}' || true
-          "$H" call '{"cmd":"mics"}' || true
-          "$H" call '{"cmd":"ocr_languages"}'
-
-      - name: Tests
-        env:
-          SCREEN_ANNOTATOR_FFMPEG: ${{ github.workspace }}/vendor/ffmpeg
-        run: |
-          cd app
-          python -m pytest tests -q -rs
 
       - name: Build the app
         env:
