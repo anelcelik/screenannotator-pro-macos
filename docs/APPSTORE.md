@@ -13,6 +13,7 @@ builds, signs and uploads; the signing files are made on Linux.
 | Category | Productivity (secondary: Graphics & Design) |
 | Age rating | 4+ |
 | SKU | `SAP-MAC-1` |
+| App Store Connect | app ID `6847147179`; bundle ID record `2YK5QUY8QZ`; profile "Screen Annotator Pro App Store" (certificates and profile valid until 14 Dec 2027) |
 | Version | 1.0.0 (`SAP_VERSION`), build = CI run number (`SAP_BUILD`) |
 
 ## 1. Once, at Apple

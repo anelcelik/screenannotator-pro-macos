@@ -226,6 +226,9 @@ jobs:
           echo "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
           SIGN_IDENTITY="$(security find-identity -v -p codesigning "$KC" | grep -o '"Apple Distribution: [^"]*"' | head -1 | tr -d '"')"
           INSTALLER_IDENTITY="$(security find-identity -v "$KC" | grep -o '"3rd Party Mac Developer Installer: [^"]*"' | head -1 | tr -d '"')"
+          echo "Signing as: ${SIGN_IDENTITY:-NONE} / ${INSTALLER_IDENTITY:-NONE}"
+          [[ -n "$SIGN_IDENTITY" && -n "$INSTALLER_IDENTITY" ]] || {
+            security find-identity -v "$KC"; echo "a certificate didn't import"; exit 1; }
           SIGN_IDENTITY="$SIGN_IDENTITY" TEAM_ID="$TEAM_ID" PROVISIONING_PROFILE="$RUNNER_TEMP/app.provisionprofile" \
               bash macos/sign.sh "dist/Screen Annotator Pro.app"
           INSTALLER_IDENTITY="$INSTALLER_IDENTITY" \
