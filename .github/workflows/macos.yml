@@ -144,6 +144,13 @@ jobs:
         run: |
           "dist/Screen Annotator Pro.app/Contents/MacOS/ScreenAnnotatorPro" --self-test
 
+      - name: Display modes (can CI take 16:10 App Store screenshots?)
+        continue-on-error: true
+        run: |
+          system_profiler SPDisplaysDataType | sed -n '/Displays:/,$p'
+          brew install --quiet jakehilborn/jakehilborn/displayplacer >/dev/null 2>&1 \
+            && displayplacer list | grep -E 'Resolution|mode [0-9]+:' | head -60 || true
+
       - name: Start it for real and take a screenshot
         env:
           QT_QPA_PLATFORM: cocoa
