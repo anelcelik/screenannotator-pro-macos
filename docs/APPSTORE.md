@@ -1,8 +1,9 @@
 # Mac App Store — Screen Annotator Pro
 
 Everything needed to put the app on the Mac App Store at **$4.99, paid up
-front**: what to set up once at Apple, the listing, the review notes, and how
-a release goes. None of the Apple-side steps are done yet.
+front** (price confirmed 14 December 2026): what to set up once at Apple, the
+listing, the review notes, and how a release goes. No Mac is needed: CI
+builds, signs and uploads; the signing files are made on Linux.
 
 | | |
 |---|---|
@@ -16,43 +17,72 @@ a release goes. None of the Apple-side steps are done yet.
 
 ## 1. Once, at Apple
 
-1. **Apple Developer Program** membership (the same team as the iPhone apps is
-   fine).
-2. **Small Business Program**: enrol at developer.apple.com/app-store/small-business-program
-   so the commission is 15 %, not 30 %.
-3. **Identifier**: Certificates, IDs & Profiles → Identifiers → App IDs →
-   `com.casultra.screenannotatorpro`, platform macOS. No extra capabilities.
-4. **Certificates** (Keychain Access → Certificate Assistant → Request a
-   Certificate from a CA, then upload the CSR):
-   - *Apple Distribution* — signs the app
-   - *Mac Installer Distribution* ("3rd Party Mac Developer Installer") — signs the .pkg
-   Export each with its private key as a .p12 (same password).
-5. **Provisioning profile**: Profiles → Mac App Store Connect (Distribution)
-   → the App ID above → the Apple Distribution certificate. Download the
-   `.provisionprofile`.
-6. **App Store Connect API key**: Users and Access → Integrations → Keys →
-   App Manager role. Note the Key ID and Issuer ID; download the `.p8` (only
-   once).
-7. **App record**: App Store Connect → Apps → + → New App → macOS, name
-   "Screen Annotator Pro", bundle ID above, SKU above. Pricing: $4.99. App
-   Privacy: **Data Not Collected**.
+Same Apple Developer team as the iPhone apps (team ID `6N552YY277`).
 
-### GitHub secrets (Settings → Secrets and variables → Actions)
+**Only the account holder can do these (web, a few minutes each):**
+
+1. **Agreements**: App Store Connect → Business → the **Paid Apps** agreement
+   is *Active*, with tax and bank info (it already is if a paid app or a
+   subscription is on sale).
+2. **Small Business Program**: enrolled? developer.apple.com/app-store/small-business-program
+   — 15 % commission instead of 30 %. It covers all the team's apps.
+3. **App record** (the API can't create apps): App Store Connect → Apps → + →
+   New App → platform **macOS**, name **Screen Annotator Pro**, language
+   English (U.S.), bundle ID `com.casultra.screenannotatorpro` (register it
+   first, step 4, or it isn't in the list), SKU `SAP-MAC-1`, user access full.
+
+**Through the App Store Connect API** (the key the iPhone apps use,
+`~/.config/playground-signing`) **or by hand at developer.apple.com:**
+
+4. **Identifier**: Certificates, IDs & Profiles → Identifiers → + → App IDs →
+   App → platform macOS, bundle ID `com.casultra.screenannotatorpro`
+   (explicit), description "Screen Annotator Pro". No capabilities.
+5. **Certificates**, made on Linux:
+   ```
+   bash macos/signing-from-linux.sh csr
+   ```
+   Upload `dist.csr` as **Apple Distribution** and `installer.csr` as **Mac
+   Installer Distribution** (Certificates → +), download each and save them
+   as `dist.cer` / `installer.cer` in `~/.config/screenannotator-signing`, then
+   ```
+   bash macos/signing-from-linux.sh p12
+   ```
+   Back up `~/.config/screenannotator-signing`: the private keys exist only
+   there.
+6. **Provisioning profile**: Profiles → + → **Mac App Store Connect** → App ID
+   above → the Apple Distribution certificate → name "Screen Annotator Pro
+   App Store". Download the `.provisionprofile`.
+7. **GitHub secrets**, in one go:
+   ```
+   bash macos/signing-from-linux.sh secrets PROFILE.provisionprofile 6N552YY277 KEY_ID ISSUER_ID AuthKey_KEY_ID.p8
+   ```
+8. **Price and listing**: Pricing and Availability → **$4.99** (USD base,
+   other countries follow), all countries; the text, URLs, review notes and
+   privacy answers below.
+
+### GitHub secrets (set by step 7)
 
 | Secret | Value |
 |---|---|
-| `MAC_DIST_CERT_P12` | `base64 -i AppleDistribution.p12` |
-| `MAC_INSTALLER_CERT_P12` | `base64 -i MacInstaller.p12` |
-| `MAC_CERT_PASSWORD` | the .p12 password |
-| `MAC_PROVISIONING_PROFILE` | `base64 -i ScreenAnnotatorPro.provisionprofile` |
-| `APPLE_TEAM_ID` | the 10-character team ID |
-| `ASC_KEY_ID`, `ASC_ISSUER_ID` | from step 6 |
-| `ASC_KEY_P8` | the contents of `AuthKey_XXXX.p8` |
+| `MAC_DIST_CERT_P12` | Apple Distribution certificate + key, base64 |
+| `MAC_INSTALLER_CERT_P12` | Mac Installer Distribution certificate + key, base64 |
+| `MAC_CERT_PASSWORD` | the .p12 password (`password.txt`) |
+| `MAC_PROVISIONING_PROFILE` | the `.provisionprofile`, base64 |
+| `APPLE_TEAM_ID` | `6N552YY277` |
+| `ASC_KEY_ID`, `ASC_ISSUER_ID` | the App Store Connect API key |
+| `ASC_KEY_P8` | the contents of `AuthKey_KEY_ID.p8` |
 
-Then Actions → *Build and test the Mac app* → Run workflow → tick *upload*.
-The build appears in App Store Connect → TestFlight after processing (about
-15 minutes); install it with TestFlight on a Mac to test, then add it to the
-version and submit.
+### A release
+
+GitHub → Actions → *Build and test the Mac app* → Run workflow → tick
+*upload* (or `gh workflow run macos.yml -f upload=true`). CI builds, signs,
+validates and uploads; the build shows up in App Store Connect → the app →
+TestFlight after processing (about 15 minutes). Then: the version page →
+Build → choose it → Add for Review → Submit.
+
+Testing before review needs a Mac (TestFlight for Mac). Without one, CI's
+self-test, helper smoke test and launch screenshot are the checks, and
+App Review is the first person to click through it.
 
 (On a Mac instead of CI: `SIGN_IDENTITY="Apple Distribution: …" TEAM_ID=…
 PROVISIONING_PROFILE=… bash macos/build.sh`, then
