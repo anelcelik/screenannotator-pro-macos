@@ -111,6 +111,10 @@ HOVER      = THEMES["light"]["hover"]
 DOCK_SCALE = 0.78
 
 
+# The smallest size the dock shrinks itself to on a narrow screen.
+FIT_MIN_SCALE = 0.55
+
+
 def _s(n: float) -> int:
     """Scale a pixel measurement."""
     return max(1, round(n * DOCK_SCALE))
@@ -130,7 +134,7 @@ RULE   = 2
 def set_dock_scale(scale: float):
     """Resize the whole dock. Call before building the Toolbar."""
     global DOCK_SCALE, CELL, ROW1, ROW2, RULE
-    DOCK_SCALE = max(0.6, min(1.25, float(scale or 1.0)))
+    DOCK_SCALE = max(FIT_MIN_SCALE, min(1.25, float(scale or 1.0)))
     CELL, ROW1, ROW2 = _s(48), _s(56), _s(52)
     RULE = max(1, _s(2))
 
@@ -865,8 +869,9 @@ class Toolbar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips, True)
         self._build()
         self._activate("pen")
-        self._restore_position()
         self._built = True
+        self.fit_to_screen()
+        self._restore_position()
         canvas.selection_changed.connect(self._on_selection)
 
     # ── build ─────────────────────────────────────────────────────────────────
@@ -1480,6 +1485,19 @@ class Toolbar(QWidget):
             self._position()
         if was_collapsed:
             self._collapse()
+
+    def fit_to_screen(self) -> float:
+        """A screen narrower than the dock (a small laptop at "Larger Text",
+        a virtual machine): shrink the dock until it fits. Not saved — on a
+        wider screen it is the chosen size again. Returns the scale in use."""
+        room = QApplication.primaryScreen().availableGeometry().width() - 24
+        for _ in range(4):              # 1 px rules don't scale: get closer
+            self.adjustSize()
+            width = self.sizeHint().width()
+            if width <= room or DOCK_SCALE <= FIT_MIN_SCALE + 1e-3:
+                break
+            self.apply_scale(max(FIT_MIN_SCALE, DOCK_SCALE * room / width * 0.98))
+        return DOCK_SCALE
 
     def apply_scale(self, scale: float):
         """Resize the dock now — every cell's size is fixed when it is built,

@@ -174,3 +174,32 @@ def test_mac_first_run_asks_before_the_tips(A, overlay, monkeypatch):
     monkeypatch.setattr(A.mac_helper, "permissions", lambda: {"screen": True})
     A._first_run_mac(overlay, then=lambda: order.append("tips"))
     assert order == ["dialog", "tips", "tips", "tips"]
+
+
+def test_dock_shrinks_to_fit_a_narrow_screen(A, overlay, monkeypatch):
+    """CI's Mac has a 1024-pixel screen and the dock (1348 px at 78 %) ran
+    off its right edge, Record and Settings out of reach."""
+    import dock_toolbar as D
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QApplication
+
+    class Narrow:
+        def availableGeometry(self):
+            return QRect(0, 25, 1100, 700)
+
+        def geometry(self):
+            return QRect(0, 0, 1100, 725)
+
+    dock = overlay.toolbar
+    try:
+        D.set_dock_scale(0.78)
+        dock.apply_scale(0.78)
+        assert dock.sizeHint().width() > 1100 - 24             # too wide as it is
+        monkeypatch.setattr(QApplication, "primaryScreen", staticmethod(lambda: Narrow()))
+        scale = dock.fit_to_screen()
+        assert D.FIT_MIN_SCALE <= scale < 0.78
+        assert dock.sizeHint().width() <= 1100 - 24
+        assert overlay.settings.get("dock_scale") == 0.78      # the choice is kept
+        assert dock._tool_btns and dock._rec_btn is not None   # rebuilt whole
+    finally:
+        D.set_dock_scale(0.78)

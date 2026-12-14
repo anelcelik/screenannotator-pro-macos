@@ -153,14 +153,17 @@ model — retake them on a Mac with the menu bar in view.
 >
 > To try it: press ⌃⇧A (Control-Shift-A) or click "Drawing OFF" on the dock and
 > draw anywhere with the mouse; press Esc to go back to click-through mode (the
-> marks stay, clicks go to the app underneath). The ⓘ button on the dock opens
-> the built-in Guide.
+> marks stay, clicks go to the app underneath). The built-in Guide is in the
+> menu-bar icon's menu, and opens with ⌘? while drawing.
 >
-> Permissions, all requested only when the feature is first used:
-> • Screen & System Audio Recording — screenshots (camera icon on the dock),
->   Snip & Read (J), Find private info (B) and recording (Record on the dock).
+> Permissions:
+> • Screen & System Audio Recording — explained in one dialog at first launch,
+>   then macOS asks (drawing works without it). Used for screenshots (Capture
+>   on the dock), Snip & Read (J), Find private info (B) and recording (Record
+>   on the dock).
 > • Microphone — only when "Record the microphone" is on in Settings → Recording.
-> • Camera — only for the webcam bubble (Presenter menu → Webcam bubble).
+> • Camera — only for the webcam bubble (Presenter menu on the dock → Webcam
+>   bubble).
 >
 > The app bundles two helper programs in Contents/MacOS, both sandboxed with
 > com.apple.security.inherit: sap-helper (ScreenCaptureKit, Vision and the
