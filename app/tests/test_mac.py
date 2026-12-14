@@ -177,29 +177,38 @@ def test_mac_first_run_asks_before_the_tips(A, overlay, monkeypatch):
 
 
 def test_dock_shrinks_to_fit_a_narrow_screen(A, overlay, monkeypatch):
-    """CI's Mac has a 1024-pixel screen and the dock (1348 px at 78 %) ran
-    off its right edge, Record and Settings out of reach."""
+    """The dock ran off the right edge of a narrow screen, Record and Settings
+    out of reach: on a Mac it is ~1530 px at 78 %, wider than a MacBook Air's
+    default 1470, and a MacBook at "Larger Text" is 1280 wide."""
     import dock_toolbar as D
     from PySide6.QtCore import QRect
     from PySide6.QtWidgets import QApplication
 
     class Narrow:
         def availableGeometry(self):
-            return QRect(0, 25, 1100, 700)
+            return QRect(0, 25, 1280, 800)
 
         def geometry(self):
-            return QRect(0, 0, 1100, 725)
+            return QRect(0, 0, 1280, 832)
 
     dock = overlay.toolbar
     try:
         D.set_dock_scale(0.78)
         dock.apply_scale(0.78)
-        assert dock.sizeHint().width() > 1100 - 24             # too wide as it is
+        assert dock.sizeHint().width() > 1280 - 24             # too wide as it is
         monkeypatch.setattr(QApplication, "primaryScreen", staticmethod(lambda: Narrow()))
         scale = dock.fit_to_screen()
         assert D.FIT_MIN_SCALE <= scale < 0.78
-        assert dock.sizeHint().width() <= 1100 - 24
+        assert dock.sizeHint().width() <= 1280 - 24
         assert overlay.settings.get("dock_scale") == 0.78      # the choice is kept
         assert dock._tool_btns and dock._rec_btn is not None   # rebuilt whole
     finally:
         D.set_dock_scale(0.78)
+
+
+def test_small_files_say_kb_not_zero_mb(A, tmp_path):
+    f = tmp_path / "clip.mp4"
+    f.write_bytes(b"x" * 4800)
+    assert A.file_size_text(f) == "5 KB"
+    f.write_bytes(b"x" * (3 * 1024 * 1024 + 300_000))
+    assert A.file_size_text(f) == "3.3 MB"

@@ -112,7 +112,7 @@ DOCK_SCALE = 0.78
 
 
 # The smallest size the dock shrinks itself to on a narrow screen.
-FIT_MIN_SCALE = 0.55
+FIT_MIN_SCALE = 0.5
 
 
 def _s(n: float) -> int:

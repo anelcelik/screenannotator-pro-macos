@@ -39,8 +39,8 @@ sys.path[:0] = [str(APP_DIR), str(HERE)]
 sys.argv = [str(APP_DIR / "annotate.py")]
 os.chdir(APP_DIR)
 
-from PySide6.QtCore import QEventLoop, QPoint, QPointF, QRectF, QTimer  # noqa: E402
-from PySide6.QtGui import QFontMetricsF  # noqa: E402
+from PySide6.QtCore import QEventLoop, QPoint, QPointF, QRect, QRectF, Qt, QTimer  # noqa: E402
+from PySide6.QtGui import QFontMetricsF, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import annotate as A  # noqa: E402
@@ -49,6 +49,30 @@ import store_backdrop as B  # noqa: E402
 RED, ORANGE, BLUE, GREEN = "#FF3B3B", "#FF9F0A", "#0A84FF", "#32D74B"
 result = {"code": 1}
 backdrop = {"proc": None}
+# The App Store takes 16:10 only (1280×800 … 2880×1800) and GitHub's Mac has
+# no 16:10 mode: the scenes are laid out in the top 16:10 of the screen and
+# the shots cropped to it, then scaled to the largest App Store size that fits.
+SIZES = [(2880, 1800), (2560, 1600), (1440, 900), (1280, 800)]
+region = {"rect": None}
+
+
+def stage():
+    """The 16:10 part of the screen the shots keep."""
+    if region["rect"] is None:
+        g = QApplication.primaryScreen().geometry()
+        region["rect"] = QRect(g.x(), g.y(), g.width(), min(g.height(), round(g.width() * 10 / 16)))
+        print(f"stage: {region['rect'].width()}x{region['rect'].height()} of "
+              f"{g.width()}x{g.height()}", flush=True)
+    return region["rect"]
+
+
+def place_dock(ov):
+    """The dock at the bottom of the stage, where it rests on a 16:10 Mac."""
+    tb, r = ov.toolbar, stage()
+    tb.adjustSize()
+    tb._anchor = QPoint(r.center().x(), r.bottom() - tb.height() // 2 - 22)
+    tb.move(tb._anchor.x() - tb.width() // 2, tb._anchor.y() - tb.height() // 2)
+    tb.raise_()
 
 
 def wait(ms):
@@ -67,9 +91,10 @@ def show_backdrop(scene, title):
     close_backdrop()
     ag = QApplication.primaryScreen().availableGeometry()
     title_bar = 28
+    top = ag.y() + title_bar
     proc = subprocess.Popen(
         [sys.executable, str(HERE / "store_backdrop.py"), "--show", scene, title,
-         str(ag.x()), str(ag.y() + title_bar), str(ag.width()), str(ag.height() - title_bar)],
+         str(ag.x()), str(top), str(ag.width()), str(stage().bottom() + 1 - top)],
         stdout=subprocess.PIPE, text=True)
     backdrop["proc"] = proc
     for _ in range(400):                     # up to 20 s, the app's loop kept running
@@ -98,8 +123,19 @@ def shot(name):
     if sys.platform != "darwin":             # a dry run elsewhere: the steps only
         print(f"  (dry run) {name}: {len(overlay().canvas._shapes)} marks", flush=True)
         return
-    subprocess.run(["screencapture", "-x", str(path)], check=True)
-    print(f"  shot {path.name}", flush=True)
+    raw = OUT / "raw" / f"{name}.png"
+    raw.parent.mkdir(exist_ok=True)
+    subprocess.run(["screencapture", "-x", str(raw)], check=True)
+    img = QImage(str(raw))
+    r, g = stage(), QApplication.primaryScreen().geometry()
+    k = img.width() / g.width()              # pixels per point (2 on Retina)
+    img = img.copy(round((r.x() - g.x()) * k), round((r.y() - g.y()) * k),
+                   round(r.width() * k), round(r.height() * k))
+    w, h = next(((w, h) for w, h in SIZES if w <= img.width()), (img.width(), img.height()))
+    img = img.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                     Qt.TransformationMode.SmoothTransformation)
+    img.save(str(path))
+    print(f"  shot {path.name}: {img.width()}x{img.height()}", flush=True)
 
 
 def clear(ov):
@@ -144,15 +180,15 @@ def slide_marks(ov, origin, full=True):
         marks.append(pen)
         jul = L["bars"][3]
         marks.append(A.TextShape(g(jul.left() - 10 * u, sep.top() - 150 * u),
-                                 "Best month since launch!", RED, 26, box=True))
+                                 "Biggest jump yet!", RED, 26, box=True))
     cv.add_marks(marks)
     ov.sync_window()
 
 
 def board_marks(ov):
     cv = ov.canvas
-    g0 = QApplication.primaryScreen().geometry()
-    cx, cy = g0.center().x(), g0.center().y() - 40
+    r = stage()
+    cx, cy = r.center().x(), r.center().y() - 60
 
     def g(x, y):
         return QPointF(cv.mapFromGlobal(QPoint(round(cx + x), round(cy + y))))
@@ -179,6 +215,7 @@ def scenes():
         origin = show_backdrop("slide", "Q3 product review.pdf")
         ov.set_passthrough(False)
         ov.toolbar._activate("pen")
+        place_dock(ov)
         slide_marks(ov, origin)
         shot("1-draw")
 
@@ -187,6 +224,7 @@ def scenes():
         show_backdrop("mail", "Re: Invoice 2026-118")
         ov.set_passthrough(False)
         ov.toolbar._activate("blur")
+        place_dock(ov)
         ov.auto_redact()
         for _ in range(60):
             wait(250)
@@ -202,6 +240,7 @@ def scenes():
             ov.toolbar._activate("arrow")
             slide_marks(ov, origin, full=False)
             ov.set_passthrough(True)
+            place_dock(ov)
             rc = ov.recording
             rc.start()
             wait(4000)
@@ -209,7 +248,11 @@ def scenes():
             shot("3-record")
             rc.stop()
             wait(6000)
+            place_dock(ov)
             shot("4-saved")
+            bar = getattr(rc, "_result_bar", None)
+            if bar is not None:
+                bar.close()
 
         print("scene 5: board", flush=True)
         clear(ov)
@@ -217,6 +260,7 @@ def scenes():
         ov.cycle_board()
         wait(600)
         ov.toolbar._activate("pen")
+        place_dock(ov)
         board_marks(ov)
         shot("5-board")
         result["code"] = 0

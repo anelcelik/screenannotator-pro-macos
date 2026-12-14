@@ -3566,6 +3566,17 @@ class WelcomeTips(QWidget):
         _dlg_frame_paint(self)
 
 
+def file_size_text(path) -> str:
+    """"340 KB", "12.4 MB", "1.2 GB" — a short clip of a still screen is a few
+    KB, and "0.0 MB" read as an empty file. Raises OSError like getsize."""
+    n = os.path.getsize(path)
+    if n < 1024 * 1024:
+        return f"{max(1, round(n / 1024))} KB"
+    if n < 1024 ** 3:
+        return f"{n / 1024 ** 2:.1f} MB"
+    return f"{n / 1024 ** 3:.1f} GB"
+
+
 def maybe_show_welcome(overlay) -> "WelcomeTips | None":
     """First run on this PC, not started at sign-in, not seen before."""
     settings = overlay.settings
@@ -3958,8 +3969,7 @@ class RecordingBar(QWidget):
         lo.addWidget(_dlg_sep())
 
         try:
-            mb = os.path.getsize(self._path) / (1024 * 1024)
-            size = f"{mb:.1f} MB"
+            size = file_size_text(self._path)
         except OSError:
             size = "—"
         meta = QLabel(f"{os.path.basename(self._path)}\n"
@@ -4254,7 +4264,7 @@ class ExportDialog(QDialog):
         if settings is not None:
             note_success(settings)
         try:
-            size = f"{os.path.getsize(path) / (1024 * 1024):.1f} MB"
+            size = file_size_text(path)
         except OSError:
             size = "—"
         self._bar.setRange(0, 100)
@@ -4671,7 +4681,7 @@ class TrimDialog(QDialog):
         if settings is not None:
             note_success(settings)
         try:
-            size = f"{os.path.getsize(path) / (1024 * 1024):.1f} MB"
+            size = file_size_text(path)
         except OSError:
             size = "—"
         self._bar.setValue(100)

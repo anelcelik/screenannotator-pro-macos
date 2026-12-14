@@ -37,8 +37,10 @@ jobs:
           grep -E 'Persistent screen id|Resolution|mode [0-9]+:' modes.txt | head -80
           id="$(grep -m1 'Persistent screen id' modes.txt | awk '{print $NF}')"
           # Retina 1440×900 is 2880×1800 pixels — the size the App Store likes best.
+          # No 16:10 mode: 1600×1200, and store_shots.py keeps its top 1600×1000.
           for want in 'res:1440x900 .*scaling:on' 'res:1280x800 .*scaling:on' \
-                      'res:2880x1800 ' 'res:2560x1600 ' 'res:1440x900 ' 'res:1280x800 '; do
+                      'res:2880x1800 ' 'res:2560x1600 ' 'res:1440x900 ' 'res:1600x1200 ' \
+                      'res:1280x800 ' 'res:1344x1008 '; do
             mode="$(grep -E "mode [0-9]+: $want" modes.txt | head -1 | sed -E 's/.*mode ([0-9]+):.*/\1/')"
             if [[ -n "$id" && -n "$mode" ]]; then
               displayplacer "id:$id mode:$mode" && echo "screen set: $want (mode $mode)" && break
@@ -46,6 +48,10 @@ jobs:
           done
           sleep 4
           system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' || true
+          # A desktop picture instead of black around the windows
+          pic="$(ls /System/Library/Desktop\ Pictures/*.heic 2>/dev/null | grep -iv 'solid' | head -1)"
+          echo "desktop picture: ${pic:-none}"
+          [[ -n "$pic" ]] && perl -e 'alarm 20; exec @ARGV' osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$pic\"" || true
       - name: Screenshots
         env:
           QT_QPA_PLATFORM: cocoa
