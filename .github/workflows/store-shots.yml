@@ -1,0 +1,62 @@
+name: App Store screenshots
+
+# The app run from source on a real Mac, sample content in a window, the
+# app's own marks and features on top, captured with screencapture
+# (macos/store_shots.py). Runs when the scenes change, or by hand.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - macos/store_shots.py
+      - macos/store_backdrop.py
+      - .github/workflows/store-shots.yml
+
+jobs:
+  shots:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install PySide6-Essentials==6.12.1
+      - name: Swift helper
+        run: |
+          cd helper
+          swift build -c release --arch arm64
+          echo "SCREEN_ANNOTATOR_HELPER=$(swift build -c release --arch arm64 --show-bin-path)/sap-helper" >> "$GITHUB_ENV"
+      - name: A 16:10 screen if this Mac offers one; the Dock out of the way
+        continue-on-error: true
+        run: |
+          defaults write com.apple.dock autohide -bool true && killall Dock || true
+          brew install --quiet jakehilborn/jakehilborn/displayplacer >/dev/null 2>&1 || true
+          displayplacer list > modes.txt 2>&1 || true
+          grep -E 'Persistent screen id|Resolution|mode [0-9]+:' modes.txt | head -80
+          id="$(grep -m1 'Persistent screen id' modes.txt | awk '{print $NF}')"
+          # Retina 1440×900 is 2880×1800 pixels — the size the App Store likes best.
+          for want in 'res:1440x900 .*scaling:on' 'res:1280x800 .*scaling:on' \
+                      'res:2880x1800 ' 'res:2560x1600 ' 'res:1440x900 ' 'res:1280x800 '; do
+            mode="$(grep -E "mode [0-9]+: $want" modes.txt | head -1 | sed -E 's/.*mode ([0-9]+):.*/\1/')"
+            if [[ -n "$id" && -n "$mode" ]]; then
+              displayplacer "id:$id mode:$mode" && echo "screen set: $want (mode $mode)" && break
+            fi
+          done
+          sleep 4
+          system_profiler SPDisplaysDataType | grep -E 'Resolution|UI Looks like' || true
+      - name: Screenshots
+        env:
+          QT_QPA_PLATFORM: cocoa
+          PYTHONFAULTHANDLER: '1'
+        run: python macos/store_shots.py
+      - name: Sizes
+        if: always()
+        run: for f in store-shots/*.png; do sips -g pixelWidth -g pixelHeight "$f" | tr '\n' ' '; echo; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: store-shots
+          path: store-shots/
+          if-no-files-found: ignore
